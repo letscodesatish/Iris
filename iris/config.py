@@ -49,6 +49,8 @@ class Config:
     SERVER_PORT: int = 47821
     STT_ENGINE: str = "parakeet"
     VOICE_REPLY_WORDS: int = 60          # spoken answers are kept short; the chat window has no such limit
+    WEB_ACCESS: bool = True              # look things up online (free sources, no account): see iris/web.py
+    HOME_CITY: str = ""                  # used for "what's the weather?" when no place is named
     # Applications CONTROL may launch. name -> command (resolved on PATH or absolute).
     APP_ALLOWLIST: dict = field(default_factory=lambda: {
         "notepad": "notepad.exe",
