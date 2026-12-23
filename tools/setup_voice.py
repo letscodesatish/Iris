@@ -4,7 +4,7 @@
     python tools/setup_voice.py --whisper  # also Whisper-small (multilingual / Hindi STT)
 
 Sources: sherpa-onnx model releases on GitHub and the rhasspy/piper-voices repository on Hugging Face.
-Licences: Silero VAD MIT, Parakeet TDT 0.6B v2 CC-BY-4.0, Whisper MIT, Piper voices per model card
+Licences: Silero VAD MIT, stop-word spotter (zipformer gigaspeech KWS 3.3M) Apache-2.0, Parakeet TDT 0.6B v2 CC-BY-4.0, Whisper MIT, Piper voices per model card
 (en_GB-cori-medium CC BY 4.0, hi_IN-priyamvada-medium CC BY-NC-SA 4.0).
 """
 from __future__ import annotations
@@ -30,6 +30,9 @@ FILES = {  # target path -> url
 ARCHIVES = {  # extracted folder -> archive url
     "asr/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8": SHERPA + "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8.tar.bz2",
 }
+KWS = "https://github.com/k2-fsa/sherpa-onnx/releases/download/kws-models/"
+ARCHIVES["kws/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01"] = \
+    KWS + "sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01.tar.bz2"   # hears "stop" while Iris talks
 WHISPER = {"asr/sherpa-onnx-whisper-small": SHERPA + "sherpa-onnx-whisper-small.tar.bz2"}
 
 
