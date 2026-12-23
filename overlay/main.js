@@ -277,6 +277,8 @@ ipcMain.handle('chat:ask', async (e, text) => {
   apiStream(String(text).slice(0, 2000), (delta) => e.sender.send('chat:delta', { id, delta }),
     (status) => e.sender.send('chat:status', { id, status })).then((r) => {
     chatBusy--; broadcast('busy', { on: chatBusy > 0 });
+    // "stop" typed in the chat: silence Iris's voice (and the Windows fallback voice).
+    if (r && r.hush) { voice.send('hush'); e.sender.send('chat:speak', { stop: true }); }
     // "Read this to me" typed in the chat: Iris's own voice reads it (or Windows' voice if the mic is off).
     if (r && r.ok && r.read_aloud && r.text) {
       if (voice.running) voice.send('say ' + JSON.stringify({ text: r.text })); else e.sender.send('chat:speak', { text: r.text });

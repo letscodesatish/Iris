@@ -127,9 +127,10 @@ window.iris.on('chat:status', ({ status }) => {
   scroll();
 });
 // Fallback when Iris's voice isn't running (mic off): Windows' own voice reads it.
-window.iris.on('chat:speak', ({ text }) => {
+window.iris.on('chat:speak', ({ text, stop }) => {
   if (!window.speechSynthesis) return;
   speechSynthesis.cancel();
+  if (stop) return;
   for (const para of String(text).split(/\n\n+/)) {
     const u = new SpeechSynthesisUtterance(para);
     u.lang = 'en-IN';
