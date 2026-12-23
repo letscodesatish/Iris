@@ -61,8 +61,12 @@ def make_handler(engine: Engine, token: str):
                 self.wfile.write((json.dumps(obj, default=str) + "\n").encode())
                 self.wfile.flush()
 
-            r = engine.handle(text, source=source, on_delta=lambda d: line({"delta": d}),
-                              on_status=lambda s: line({"status": s}))
+            def status(s) -> None:
+                try:
+                    line({"status": s})
+                except OSError:
+                    pass                  # the client went away; keep going (a desktop task may be mid-step)
+            r = engine.handle(text, source=source, on_delta=lambda d: line({"delta": d}), on_status=status)
             try:
                 line({"done": True, **{k: v for k, v in r.items() if k != "evidence"}})
             except OSError:

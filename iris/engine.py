@@ -9,6 +9,7 @@ from collections import deque
 from pathlib import Path
 
 from . import control, profile, research, screen
+from .agent import Agent
 from .config import Config, DATA_DIR, load_config, now_local
 from .cortex import Intent, LocalModel, parse, persona
 from .guardian import Guardian
@@ -37,6 +38,7 @@ class Engine:
         self.model_wait_s = 12.0   # how long a question waits for Ollama to come up before giving up
         # Short rolling conversation per channel, so follow-up questions ("and what about…") make sense.
         self.history: dict[str, deque] = {"voice": deque(maxlen=12), "chat": deque(maxlen=16)}
+        self.agent = Agent(self)                     # desktop tasks (iris/agent.py)
         # Recover: anything left RUNNING/VERIFYING by a crash is not silently re-run.
         for t in self.tasks.list(("RUNNING", "VERIFYING")):
             self.tasks.move(t["id"], "FAILED", "interrupted by restart", error="process restarted mid-task")
@@ -60,13 +62,21 @@ class Engine:
         intent.raw, intent.source = text, source
         self.emit("command", text=text, route=intent.route, action=intent.action, correlation_id=corr)
         if intent.action == "control.stop":
+            self.agent.cancel.set()
+            self.agent.pending = None
             self.guardian.emergency_stop(source)
             n = self.tasks.cancel_all_active("emergency stop")
             self.emit("stopped", cancelled=n)
             return self._reply(corr, "Stopped. All queued and running work is cancelled.", intent, ok=True,
                                level=1, extra={"cancelled": n})
-        if intent.action == "control.hush":       # "stop" typed in the chat: stop speech, nothing else
-            return self._reply(corr, "Okay, stopped.", intent, ok=True, level=1, extra={"hush": True})
+        if intent.action == "control.hush":       # "stop": stop talking and any desktop task, nothing else
+            busy = self.agent.busy.locked() or self.agent.pending is not None
+            self.agent.cancel.set()
+            self.agent.pending = None
+            return self._reply(corr, "Okay, stopped." if not busy else "Okay, I've stopped the task.", intent,
+                               ok=True, level=1, extra={"hush": True})
+        if intent.action == "control.approve":
+            return self.approve_pending(source, corr=corr, on_status=on_status, on_delta=on_delta)
         if intent.action == "control.resume":
             try:
                 self.guardian.resume(source)
@@ -93,7 +103,19 @@ class Engine:
             self.history[channel].clear()
         self.last_web.pop(channel, None)
 
-    def approve_pending(self, source: str = "owner.ui") -> dict:
+    def approve_pending(self, source: str = "owner.ui", corr: str | None = None, on_status=None,
+                        on_delta=None) -> dict:
+        p = self.agent.pending
+        if p is not None:                          # a desktop task paused before a sensitive step
+            self.agent.pending = None
+            if p.expired:
+                return {"ok": False, "text": "That approval request has expired. Ask me again if you still want it."}
+            self.guardian.grant("desk.sensitive", p.params, granted_by=source, ttl_s=120)
+            intent = Intent("agent", "agent.run", {"request": p.request}, "Desktop task (approved step)")
+            intent.raw, intent.source = p.request, source
+            return self._agent_result(intent, p.corr, source, p.steps, "approved",
+                                      self.agent.run(p.steps, p.request, source, p.corr, on_status, start=p.index,
+                                                     approved={p.index}), on_delta)
         pending = getattr(self, "_pending", None)
         if not pending:
             return {"ok": False, "text": "Nothing is waiting for approval."}
@@ -154,12 +176,43 @@ class Engine:
             return self._reply(corr, b["spoken"], intent, ok=True, level=2, visual={"type": "mission", **b})
         if a == "app.launch":
             return self._launch(intent, corr, source)
+        if a == "agent.run":
+            return self._agent(intent, corr, source, on_delta, on_status)
         if a == "reason.local":
             return self._reason(intent, corr, source, on_delta, on_status)
         return self._reply(corr, f"No executor for {a}.", intent, ok=False)
 
+    def _agent(self, intent: Intent, corr: str, source: str, on_delta=None, on_status=None) -> dict:
+        request = intent.args["request"]
+        steps, how = self.agent.plan(request)
+        if not steps:            # not something the hands can do: answer it as a question instead
+            reason = Intent("deep", "reason.local", {"prompt": request}, "Answer")
+            reason.raw, reason.source = request, source
+            return self._reason(reason, corr, source, on_delta, on_status)
+        r = self.agent.run(steps, request, source, corr, on_status)
+        return self._agent_result(intent, corr, source, steps, how, r, on_delta)
+
+    def _agent_result(self, intent, corr, source, steps, how, r, on_delta) -> dict:
+        channel = "voice" if source == "owner.voice" else "chat"
+        self.history[channel].append({"role": "user", "content": intent.args.get("request", "")})
+        self.history[channel].append({"role": "assistant", "content": r["text"]})
+        if on_delta:             # streamed clients (voice) speak deltas: send the outcome as one
+            try:
+                on_delta(r["text"])
+            except Exception:    # noqa: BLE001 - client went away; the reply is still returned
+                pass
+        return self._reply(corr, r["text"], intent, ok=r["ok"], level=2,
+                           extra={"agent": {"steps": steps, "done": r["done"], "planned_by": how},
+                                  "needs_approval": bool(r.get("needs_approval"))})
+
     def _launch(self, intent: Intent, corr: str, source: str) -> dict:
         app = intent.args["app"]
+        if app.lower() not in self.cfg.APP_ALLOWLIST:   # any other installed app: the agent finds and opens it
+            ag = Intent("agent", "agent.run", {"request": intent.raw or f"open {app}"}, f"Open {app}")
+            ag.raw, ag.source = intent.raw, source
+            steps = [{"do": "open_app", "app": app}]
+            return self._agent_result(ag, corr, source, steps, "rules",
+                                      self.agent.run(steps, ag.args["request"], source, corr), None)
         task = self.tasks.create(intent.objective, trigger=source, action="app.launch", args=intent.args,
                                  correlation_id=corr, priority=2)
         self.tasks.move(task["id"], "PLANNED")
