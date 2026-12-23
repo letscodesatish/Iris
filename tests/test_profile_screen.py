@@ -164,5 +164,58 @@ class ScreenTests(unittest.TestCase):
         self.assertFalse(screen._is_iris(r"C:\Program Files\Google\Chrome\Application\chrome.exe"))
 
 
+class ReadAloudTests(unittest.TestCase):
+    ARTICLE = [  # OCR lines of a browser-like window (2x pixels): title bar, menu, sidebar, article, status bar
+        {"t": "Iris read-aloud test window", "x": 74, "y": 22, "w": 289, "h": 19},
+        {"t": "File Edit View History Bookmarks Help", "x": 35, "y": 75, "w": 578, "h": 28},
+        {"t": "Home", "x": 43, "y": 131, "w": 68, "h": 20},
+        {"t": "Contact us", "x": 43, "y": 441, "w": 121, "h": 20},
+        {"t": "How Rain Forms", "x": 270, "y": 163, "w": 469, "h": 42},
+        {"t": "Rain begins high in the sky, where warm air carrying water vapour rises and", "x": 269, "y": 253, "w": 1404, "h": 36},
+        {"t": "cools, forming the droplets that make up", "x": 268, "y": 293, "w": 1350, "h": 36},
+        {"t": "clouds.", "x": 269, "y": 333, "w": 106, "h": 28},
+        {"t": "Inside a cloud, droplets bump into each other and merge into bigger drops.", "x": 269, "y": 425, "w": 1375, "h": 36},
+        {"t": "Ready | Ln 1, Col 1 | UTF-8", "x": 209, "y": 1271, "w": 297, "h": 25},
+    ]
+
+    def test_main_text_keeps_the_article_and_drops_window_furniture(self):
+        self.assertEqual(screen.main_text(self.ARTICLE, 1318),
+                         "How Rain Forms.\n\nRain begins high in the sky, where warm air carrying water vapour rises and "
+                         "cools, forming the droplets that make up clouds.\n\nInside a cloud, droplets bump into each "
+                         "other and merge into bigger drops.")
+
+    def test_main_text_keeps_short_lines_of_code_apart(self):
+        code = [{"t": "Traceback (most recent call last):", "x": 20, "y": 500, "w": 500, "h": 30},
+                {"t": 'File "app.py", line 42, in checkout', "x": 40, "y": 540, "w": 560, "h": 30},
+                {"t": "TypeError: can't multiply sequence by non-int of type 'float' here", "x": 20, "y": 580, "w": 1100, "h": 30}]
+        self.assertEqual(screen.main_text(code, 1200).split("\n")[1], 'File "app.py", line 42, in checkout')
+
+    def test_read_aloud_requests(self):
+        for q in ["read this to me", "read it out", "please read this email", "padh ke sunao", "इसे पढ़ो",
+                  "can you read this for me"]:
+            self.assertTrue(research.is_read_aloud(q), q)
+        for q in ["read this and summarize it", "explain this error", "I love to read books", "what is on my screen"]:
+            self.assertFalse(research.is_read_aloud(q), q)
+
+    def test_reads_word_for_word_without_the_model(self):
+        tmp = tempfile.TemporaryDirectory()
+        e = engine(tmp.name)
+        seen = {"app": "chrome.exe", "title": "How Rain Forms", "text": "How Rain Forms.\n\nRain begins high in the sky.", "ms": 90}
+        said, status = [], []
+        with mock.patch.object(screen, "read_screen", return_value=seen) as rs:
+            r = e.handle("read this to me", source="owner.voice", on_delta=said.append, on_status=status.append)
+        self.assertEqual(rs.call_args.kwargs, {"main_only": True})
+        self.assertEqual(e.model.seen, [])                           # never through the model: nothing reworded
+        self.assertEqual(said, ["How Rain Forms.\n\n", "Rain begins high in the sky.\n\n"])
+        self.assertEqual(status, ["reading"])
+        self.assertTrue(r["read_aloud"])
+        self.assertNotIn("Rain begins", str(list(e.history["voice"])))   # only a marker is kept
+        with mock.patch.object(screen, "read_screen", return_value=seen) as rs:
+            self.assertFalse(e.handle("read this aloud", source="web.page")["ok"])
+        rs.assert_not_called()
+        e.store.db.close()
+        tmp.cleanup()
+
+
 if __name__ == "__main__":
     unittest.main()
