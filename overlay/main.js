@@ -52,7 +52,7 @@ function api(method, p, body, timeoutMs = 120000) {
 }
 
 // Streaming ask: NDJSON lines {"delta"} ... {"done": true, ...reply}
-function apiStream(text, onDelta) {
+function apiStream(text, onDelta, onStatus = () => {}) {
   return new Promise((resolve) => {
     const data = Buffer.from(JSON.stringify({ text, source: 'owner.text', stream: true }));
     let final = null, buf = '';
@@ -65,7 +65,10 @@ function apiStream(text, onDelta) {
         while ((i = buf.indexOf('\n')) >= 0) {
           const line = buf.slice(0, i); buf = buf.slice(i + 1);
           if (!line.trim()) continue;
-          try { const d = JSON.parse(line); if ('delta' in d) onDelta(d.delta); else if (d.done) final = d; } catch { /* partial */ }
+          try {
+            const d = JSON.parse(line);
+            if ('delta' in d) onDelta(d.delta); else if (d.status) onStatus(d.status); else if (d.done) final = d;
+          } catch { /* partial */ }
         }
       });
       res.on('end', () => resolve(final || { ok: false, text: 'No reply from the core.' }));
@@ -271,7 +274,8 @@ ipcMain.on('orb:menu', () => Menu.buildFromTemplate(menuTemplate()).popup({ wind
 ipcMain.handle('chat:ask', async (e, text) => {
   const id = Math.random().toString(36).slice(2);
   chatBusy++; broadcast('busy', { on: true });
-  apiStream(String(text).slice(0, 2000), (delta) => e.sender.send('chat:delta', { id, delta })).then((r) => {
+  apiStream(String(text).slice(0, 2000), (delta) => e.sender.send('chat:delta', { id, delta }),
+    (status) => e.sender.send('chat:status', { id, status })).then((r) => {
     chatBusy--; broadcast('busy', { on: chatBusy > 0 });
     e.sender.send('chat:done', { id, reply: r });
   });
@@ -332,7 +336,7 @@ app.whenReady().then(async () => {
       const out = path.join(ROOT, 'docs', 'evidence', `iris-${name}.png`);
       fs.writeFileSync(out, img.toPNG()); console.log('captured', out, coreState);
     };
-    setTimeout(() => { showChat(); chat.webContents.send('chat:demo'); }, 2500);
+    setTimeout(() => { showChat(); chat.webContents.send('chat:demo', process.env.IRIS_DEMO_Q || ''); }, 2500);
     setTimeout(() => snap(orb, 'orb'), 4000);
     setTimeout(() => snap(chat, 'chat'), 16000);
     setTimeout(() => app.quit(), 17000);

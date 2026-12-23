@@ -2,7 +2,7 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 // Narrow, typed bridge shared by the orb and chat windows. No filesystem, token or arbitrary endpoints.
-const CHANNELS = ['core:events', 'core:state', 'core:stopped', 'busy', 'mic', 'chat:delta', 'chat:done', 'chat:focus', 'chat:demo'];
+const CHANNELS = ['core:events', 'core:state', 'core:stopped', 'busy', 'mic', 'chat:delta', 'chat:status', 'chat:done', 'chat:focus', 'chat:demo'];
 
 contextBridge.exposeInMainWorld('iris', {
   info: () => ipcRenderer.invoke('app:info'),
