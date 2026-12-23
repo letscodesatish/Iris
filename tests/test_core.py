@@ -1,3 +1,5 @@
+import os
+os.environ["IRIS_NO_HANDS"] = "1"   # tests never press keys or open apps on this laptop
 import json
 import os
 import tempfile
@@ -121,12 +123,14 @@ class SecurityTests(unittest.TestCase):  # AT-15
             self.assertFalse(g.decide("mail.send", {"to": "evil@b.c", "body": "hi"}, source="owner.ui").allowed)
             e.close()
 
-    def test_unlisted_app_refused(self):
+    def test_terminal_needs_approval(self):
+        # Any installed app can be opened, but terminals / system tools wait for the owner's "approve".
         with tempfile.TemporaryDirectory() as d:
             e = make_engine(d)
             r = e.handle("open cmd")
             self.assertFalse(r["ok"])
-            self.assertIn("not in the allowed", r["text"])
+            self.assertTrue(r["needs_approval"])
+            self.assertIn("approve", r["text"])
             e.close()
 
     def test_observer_mode_blocks_actions(self):

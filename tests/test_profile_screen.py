@@ -1,4 +1,6 @@
 """Personal memory and screen reading: rules, safety and the engine flow. No network, no real screen."""
+import os
+os.environ["IRIS_NO_HANDS"] = "1"   # tests never press keys or open apps on this laptop
 import tempfile
 import unittest
 from pathlib import Path

@@ -1,4 +1,6 @@
 """Web answers: rules, parsers, address safety and the engine's lookup flow. No network needed."""
+import os
+os.environ["IRIS_NO_HANDS"] = "1"   # tests never press keys or open apps on this laptop
 import tempfile
 import unittest
 from pathlib import Path
