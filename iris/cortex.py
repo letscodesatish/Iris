@@ -49,13 +49,16 @@ _RULES: list[tuple[re.Pattern, callable]] = [
     # Hindi / Hinglish object-first: "notepad kholo", "नोटपैड खोलो", "chrome open karo"
     (re.compile(r"^(.+?)\s+(?:kholo|kolo|kono|khol do|open karo|chalu karo|start karo|खोलो|खोल दो|चालू करो|ओपन करो)[.!। ]*$", re.I),
      lambda m: Intent("fast", "app.launch", {"app": _app(m.group(1))}, f"Launch {m.group(1).strip()}")),
+    (re.compile(r"^(?:what do you (?:know|remember) about me|what have you (?:learned|learnt|saved) about me|"
+                r"show (?:me )?my (?:profile|memories)|list (?:my )?memories)\??$", re.I),
+     lambda m: Intent("fast", "memory.list", {}, "List what Iris knows about the owner")),
     (re.compile(r"^(?:correct|update|change)\s+(?:my\s+)?(.+?)\s+(?:to|=)\s+(.+)$", re.I),
      lambda m: Intent("fast", "memory.correct", {"subject": m.group(1), "content": m.group(2)},
                       f"Correct memory: {m.group(1)}")),
-    (re.compile(r"^remember(?: that)?\s+(.+?)\s+(?:is|are|=)\s+(.+)$", re.I),
+    (re.compile(r"^remember(?: that)?\s+(?:my\s+)?(.+?)\s+(?:is|are|=)\s+(.+?)[.!]*$", re.I),
      lambda m: Intent("fast", "memory.write", {"subject": m.group(1), "content": m.group(2)},
                       f"Remember: {m.group(1)}")),
-    (re.compile(r"^forget\s+(?:about\s+)?(.+?)[.!]*$", re.I),
+    (re.compile(r"^forget\s+(?:about\s+)?(?:my\s+)?(.+?)[.!]*$", re.I),
      lambda m: Intent("fast", "memory.delete", {"subject": m.group(1)}, f"Forget {m.group(1)}")),
     (re.compile(r"^(?:what do you (?:remember|know) about|recall|what is my|what's my)\s+(.+?)\??$", re.I),
      lambda m: Intent("fast", "memory.read", {"query": m.group(1)}, f"Recall {m.group(1)}")),
@@ -146,7 +149,7 @@ class LocalModel:
             return False
 
     def _body(self, messages: list[dict], stream: bool, max_tokens: int, tools: list | None = None,
-              temperature: float = 0.5) -> bytes:
+              temperature: float = 0.5, fmt: str | None = None) -> bytes:
         body = {
             "model": self.model, "stream": stream, "think": False, "keep_alive": self.KEEP_ALIVE,
             # 4K context keeps a 4B model 100% on the 6 GB GPU
@@ -155,11 +158,14 @@ class LocalModel:
         }
         if tools:
             body["tools"] = tools
+        if fmt:
+            body["format"] = fmt
         return json.dumps(body).encode()
 
-    def answer(self, messages: list[dict], max_tokens: int = 600) -> dict:
+    def answer(self, messages: list[dict], max_tokens: int = 600, fmt: str | None = None) -> dict:
         t0 = time.perf_counter()
-        req = urllib.request.Request(self.url + "/api/chat", data=self._body(messages, False, max_tokens),
+        req = urllib.request.Request(self.url + "/api/chat",
+                                     data=self._body(messages, False, max_tokens, temperature=0.2 if fmt else 0.5, fmt=fmt),
                                      headers={"Content-Type": "application/json"})
         with urllib.request.urlopen(req, timeout=self.timeout_s) as r:
             data = json.load(r)
