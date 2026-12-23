@@ -82,6 +82,21 @@ _SCREEN = re.compile(
     r"\b(ye|yeh|isme|is) (kya|mein kya) (hai|likha)", re.I)
 
 
+_READ_ALOUD = re.compile(
+    r"\bread\b.{0,40}\b(aloud|out loud|out|to me|for me)\b|"
+    r"^(please |can you |could you )?read (this|it|that|the screen|my screen|the page|this page|the text|what's on (my|the) screen|"
+    r"(this|the) (email|mail|article|message|paragraph|text|document|doc|pdf|page|post|story|chapter|poem|letter|note|notice))"
+    r"( (please|for me))?[.!?]*$|"
+    r"\b(padh|padho|padhke|padhkar)\b|\bsunao\b|पढ़ो|पढ़ के|पढ़कर|सुनाओ", re.I)
+_ASKS_ABOUT = re.compile(r"\b(summar|explain|what|why|how|mean|translate|tell me about|check|fix|batao)\w*", re.I)
+
+
+def is_read_aloud(prompt: str) -> bool:
+    """The owner wants the screen read out word for word ("read this to me", "padh ke sunao"), not explained."""
+    p = prompt.strip()
+    return bool(_READ_ALOUD.search(p)) and not _ASKS_ABOUT.search(re.sub(r"\bread (this|it) (out )?(to|for) me\b", "", p, flags=re.I))
+
+
 def is_screen_question(prompt: str) -> bool:
     """The owner is asking about what they're looking at ("explain this error", "what's on my screen")."""
     return bool(_SCREEN.search(prompt.strip()))
