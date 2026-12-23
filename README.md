@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img alt="version" src="https://img.shields.io/badge/version-1.0.0-a78bfa">
+  <img alt="version" src="https://img.shields.io/badge/version-1.0.1-a78bfa">
   <img alt="platform" src="https://img.shields.io/badge/platform-Windows%2011-7aa2ff">
   <img alt="cost" src="https://img.shields.io/badge/running%20cost-%E2%82%B90-5eead4">
   <img alt="python" src="https://img.shields.io/badge/python-3.10%20%7C%203.11%2B-informational">
@@ -135,6 +135,7 @@ python -m unittest discover -s tests                         # core (stdlib only
 
 | Version | What it adds |
 |---|---|
+| **1.0.1** | Iris starts Ollama itself if it is not running and keeps the model loaded; clearer message when the model is down. |
 | **1.0.0** | Documentation set (architecture, decisions, voice measurements, status, known issues, licences) and screenshots. |
 | **0.4.0** | Desktop app: floating draggable orb, chat window with streaming answers, tray menu, hotkeys, start with Windows, supervision that restarts the core and voice if they stop, procedural app icon. |
 | **0.3.0** | Voice: always-on listener with Silero VAD, Parakeet speech recognition with an “Iris” hotword boost, wake word and push-to-talk, Piper voices speaking answers sentence by sentence, barge-in, model download script, voice tests and test clips. |

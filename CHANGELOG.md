@@ -2,6 +2,15 @@
 
 All notable changes to Iris. Versions follow [semantic versioning](https://semver.org).
 
+## [1.0.1] - 2026-12-23
+### Fixed
+- "Ollama unreachable" after boot: Ollama's own Startup shortcut can start late or not at all, and Iris's
+  warm-up gave up after 10 minutes. Iris now starts Ollama itself when it is not answering (checked every
+  15 s), keeps the model loaded for as long as it runs, and a question waits up to 12 s for the model
+  instead of failing at once.
+- Clearer reply when the model is down, saying that fast commands still work.
+- No more tracebacks in `data/core.log` when a client stops waiting for a reply.
+
 ## [1.0.0] - 2026-12-23
 ### Added
 - Documentation: architecture overview, design decision log, voice setup and measurements, status table,
