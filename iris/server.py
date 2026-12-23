@@ -42,7 +42,10 @@ def make_handler(engine: Engine, token: str):
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
-            self.wfile.write(body)
+            try:
+                self.wfile.write(body)
+            except ConnectionError:
+                pass   # client gave up waiting (e.g. a 2 s status poll); nothing to do
 
         def _stream(self, text: str, source: str) -> None:
             """NDJSON: {"delta": "..."} lines while the answer is generated, then {"done": true, ...reply}.
@@ -149,12 +152,14 @@ def run_forever() -> None:
     httpd = serve(engine)
     engine.emit("startup", services=engine.briefing()["services"])
 
-    def warm() -> None:   # load the model now and keep it loaded; retry while Ollama is still starting
-        for _ in range(60):
-            if engine.model.warm():
-                return
-            time.sleep(10)
-    threading.Thread(target=warm, daemon=True).start()
+    def keep_warm() -> None:
+        # Load the model and keep it loaded for as long as Iris runs. Ollama can start late after boot
+        # (measured: 26 min after login once) or restart and drop the model, so this never gives up.
+        while True:
+            if engine.model.available()[0] and not engine.model.loaded():
+                engine.model.warm()
+            time.sleep(30)
+    threading.Thread(target=keep_warm, daemon=True).start()
     print(f"Iris core listening on http://127.0.0.1:{httpd.server_address[1]}", flush=True)
     try:
         httpd.serve_forever()
