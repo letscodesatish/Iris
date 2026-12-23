@@ -1,0 +1,17 @@
+# secrets & runtime state
+data/token
+data/*.db
+data/*.db-*
+data/*.log
+# deps / caches
+overlay/node_modules/
+__pycache__/
+*.pyc
+models/
+.venv-voice/
+data/*.jsonl
+data/ui.json
+data/hotwords.txt
+
+# voice samples whose licence was never obtained: not published
+docs/evidence/voice/hi_IN-rohan-*
