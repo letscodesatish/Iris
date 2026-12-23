@@ -2,6 +2,26 @@
 
 All notable changes to Iris. Versions follow [semantic versioning](https://semver.org).
 
+## [1.2.0] - 2026-12-23
+### Added
+- Personal memory (`iris/profile.py`): facts the owner mentions about themselves are extracted in the background
+  after each answer (local model, JSON mode) and saved locally; a changed fact supersedes the old one. Every
+  answer gets the owner's profile. "What do you know about me?" lists it; weather falls back to the learned city.
+- Screen reading (`iris/screen.py`): "explain this error", "summarise this page", "what's on my screen?" read the
+  text of the owner's window (PrintWindow at 2x + Windows OCR in a resident PowerShell). Voice says "Let me
+  look."; the chat shows "Reading your screen" and which app was read.
+- Chat note when Iris learns something ("🧠 Remembered: …").
+- Setting `LEARN_ABOUT_ME`.
+- 13 offline tests for memory and screen reading.
+### Security
+- Memory reads and screen reading are owner-only: web pages, mail or documents can't trigger them.
+- Passwords, PINs, OTPs and card, bank, Aadhaar or PAN numbers are refused before reaching the model and never
+  stored or kept in the conversation.
+- Screen captures are deleted right after OCR; screen text isn't stored, isn't kept in the conversation and never
+  goes online; password-manager windows are never read.
+### Changed
+- "This week/month/year" no longer forces a web search ("suggest a study plan for this week").
+
 ## [1.1.0] - 2026-12-23
 ### Added
 - Answers from the internet (`iris/web.py`, `iris/research.py`), free sources with no account or key:

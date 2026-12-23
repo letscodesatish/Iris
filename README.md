@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img alt="version" src="https://img.shields.io/badge/version-1.1.0-a78bfa">
+  <img alt="version" src="https://img.shields.io/badge/version-1.2.0-a78bfa">
   <img alt="platform" src="https://img.shields.io/badge/platform-Windows%2011-7aa2ff">
   <img alt="cost" src="https://img.shields.io/badge/running%20cost-%E2%82%B90-5eead4">
   <img alt="python" src="https://img.shields.io/badge/python-3.10%20%7C%203.11%2B-informational">
@@ -30,6 +30,16 @@
   finds. Iris says “Let me check.” while it searches; the chat window lists the sources. Free sources only, no
   account or API key: Brave Search, DuckDuckGo and Wikipedia for search, Google News for headlines, Open-Meteo for
   weather. Timeless questions (“what is RAM?”) are still answered instantly from the local model.
+- **Remembers you.** Mention things about yourself (“I'm a 2nd year BTech student at NIT Trichy”, “I moved to
+  Bengaluru”) and Iris picks the facts up in the background, then uses them in its answers: your name, your exam
+  date in a study plan, your city for the weather. A changed fact replaces the old one. Ask “what do you know about
+  me?” to see everything; “forget …” and “correct … to …” change it. Stored only on this laptop; passwords, PINs,
+  OTPs and card, bank, Aadhaar or PAN numbers are never kept.
+- **Sees your screen when you ask.** “Explain this error”, “summarise this page”, “what's on my screen?”: Iris
+  reads the text of the window you're working in (Windows' built-in OCR; it skips its own windows and works even
+  if the chat covers part of it) and answers about it. It says “Let me look.” first. The capture is deleted
+  straight after reading, the text is used for that one answer only and never goes online, and password
+  managers are never read.
 - **A small floating orb.** A 150 px animated iris that you can drag anywhere. It never takes focus or blocks
   other apps. The eye shows what Iris is doing: a violet ring means the microphone is live, a travelling light means it is thinking,
   a pulsing pupil means it is speaking.
@@ -38,8 +48,9 @@
 - **Safe by design.** Iris launches only apps on an allow-list and checks that they really opened. Risky actions need your
   on-screen approval for those exact parameters. Spending is capped at ₹0. There is an emergency stop (**Ctrl+Alt+Backspace**),
   and every action is written to an audit log.
-- **Private by default.** Speech recognition, voice and the AI model all run locally. Only the search words of
-  questions that need the internet leave the laptop (to the search sites above), and `WEB_ACCESS` turns that off.
+- **Private by default.** Speech recognition, voice, the AI model, your profile and screen reading all run
+  locally. Only the search words of questions that need the internet leave the laptop (to the search sites
+  above), and `WEB_ACCESS` turns that off. Web pages and documents can never make Iris read your profile or screen.
 
 <p align="center">
   <img src="docs/evidence/iris-orb.png" width="120" alt="The Iris orb">
@@ -109,6 +120,7 @@ Command line: `python -m iris cmd "open notepad"`, `python -m iris brief`, `pyth
  speakers                    iris core (Python, stdlib, 127.0.0.1 + token)
                                cortex   fast intents  /  Ollama local model (streaming)
                                research when to search; web: Brave/DDG/Wikipedia, News, Open-Meteo
+                               profile  learns personal facts in the background; screen: window OCR
                                guardian permissions, exact-parameter approvals, ₹0 cap, emergency stop
                                memory   SQLite: facts, corrections, history, audit log
                                control  allow-listed app launch + window verification
@@ -130,7 +142,8 @@ known issues: [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
 | `STT_ENGINE` | `parakeet` | `parakeet` = accurate English; `whisper` = multilingual incl. Hindi (run `tools\setup_voice.py --whisper`) |
 | `VOICE_REPLY_WORDS` | `60` | target length of spoken answers (the chat has no limit) |
 | `WEB_ACCESS` | `true` | look things up online for current questions; `false` = answer only from the local model |
-| `HOME_CITY` | `""` | city used for “what's the weather?” when you don't name one (otherwise Iris asks) |
+| `HOME_CITY` | `""` | city used for “what's the weather?” when you don't name one (otherwise the city Iris learned, or it asks) |
+| `LEARN_ABOUT_ME` | `true` | pick up personal facts you mention; `false` = only what you ask it to “remember …” |
 | `PRESENCE_MODE` | `Normal` | `Quiet` / `Do Not Disturb` / `Meeting` / `Recording` silence spoken replies |
 | `APP_ALLOWLIST` | notepad, calculator, … | the only apps Iris may launch |
 | `ADDITIONAL_SPENDING_LIMIT_INR` | `0` | hard spend cap; actions above it are refused even with approval |
@@ -146,6 +159,7 @@ python -m unittest discover -s tests                         # core (stdlib only
 
 | Version | What it adds |
 |---|---|
+| **1.2.0** | Personal memory: learns facts about you from conversation, uses them in every answer, “what do you know about me?”, secrets refused. Screen reading on request with Windows OCR, owner-only. |
 | **1.1.0** | Answers from the internet: search (Brave → DuckDuckGo → Wikipedia), news headlines, weather; rules + the model + a doubt check decide when to search; follow-ups re-search; sources in the chat; “Let me check.” in voice. |
 | **1.0.1** | Iris starts Ollama itself if it is not running and keeps the model loaded; clearer message when the model is down. |
 | **1.0.0** | Documentation set (architecture, decisions, voice measurements, status, known issues, licences) and screenshots. |
