@@ -31,6 +31,8 @@ class Engine:
         self.started_at = time.time()
         self.last_model_latency_ms: int | None = None
         self._learn_lock = threading.Lock()
+        self._learners: list[threading.Thread] = []
+        self._closed = False
         self.last_web: dict[str, str | None] = {}   # channel -> tool used for the previous answer, if any
         self.model_wait_s = 12.0   # how long a question waits for Ollama to come up before giving up
         # Short rolling conversation per channel, so follow-up questions ("and what about…") make sense.
@@ -102,9 +104,12 @@ class Engine:
     def _execute(self, intent: Intent, corr: str, source: str, on_delta=None, on_status=None) -> dict:
         a, args = intent.action, intent.args
         if a == "memory.read":
-            hits = self.memory.current(args["query"]) or self.memory.search(args["query"])
+            hits = self.memory.current(args["query"]) or self.memory.find(args["query"])
             if not hits:
-                return self._reply(corr, f"I have nothing confirmed about {args['query']}.", intent, ok=True)
+                # Not a stored fact by that name: let the model answer with everything it knows about the owner
+                # (it may be phrased differently, or be a question about the owner rather than a fact lookup).
+                return self._reason(Intent("deep", "reason.local", {"prompt": intent.raw or args["query"]}, "Answer"),
+                                    corr, source, on_delta, on_status)
             lines = [f"{h['subject']}: {h['content']}" + ("" if h["status"] == "confirmed" else f" ({h['status']})")
                      for h in hits[:5]]
             return self._reply(corr, "; ".join(lines), intent, ok=True, level=1,
@@ -264,15 +269,34 @@ class Engine:
         a reply). Only the owner's own words are learned from: never web pages, the screen or other sources."""
         if not self.cfg.LEARN_ABOUT_ME or source not in ("owner.voice", "owner.text") or not profile.mentions_self(message):
             return
-        threading.Thread(target=self.learn_from, args=(message, source, corr), daemon=True).start()
+        if self._closed:
+            return
+        t = threading.Thread(target=self.learn_from, args=(message, source, corr), daemon=True)
+        self._learners = [x for x in self._learners if x.is_alive()] + [t]
+        t.start()
+
+    def close(self, wait_s: float = 10) -> None:
+        """Let background learning finish (it writes to the database), then close the database."""
+        self._closed = True
+        for t in list(self._learners):
+            t.join(wait_s)
+        self.store.close()
 
     def learn_from(self, message: str, source: str, corr: str | None = None) -> list[tuple[str, str]]:
         with self._learn_lock:
+            if self._closed:
+                return []
             try:
                 found = profile.extract(self.model, message, self.profile_facts())
             except Exception:
-                return []
+                found = []
             saved = []
+            if not found and profile.asked_to_remember(message):
+                # "…, remember this": the owner wants it kept even if no neat fact could be pulled out.
+                note = profile.as_note(message)
+                if note and not profile.is_secret("note", note):
+                    rec = self.memory.remember("note", note, source=source + ".learned")
+                    saved.append((rec["subject"], rec["content"]))
             for subject, value in found:
                 live = self.memory.current(subject)
                 if live and live[0]["content"].strip().lower() == value.lower():

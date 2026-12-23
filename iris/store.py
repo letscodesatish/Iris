@@ -54,6 +54,11 @@ class Store:
         self.db.row_factory = sqlite3.Row
         self.db.executescript(SCHEMA)
 
+    def close(self) -> None:
+        """Close under the lock, so a background thread is never mid-query on a closing connection."""
+        with self._lock:
+            self.db.close()
+
     def execute(self, sql: str, params=()):
         with self._lock:
             return self.db.execute(sql, params)
