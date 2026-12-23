@@ -65,6 +65,8 @@ class Engine:
             self.emit("stopped", cancelled=n)
             return self._reply(corr, "Stopped. All queued and running work is cancelled.", intent, ok=True,
                                level=1, extra={"cancelled": n})
+        if intent.action == "control.hush":       # "stop" typed in the chat: stop speech, nothing else
+            return self._reply(corr, "Okay, stopped.", intent, ok=True, level=1, extra={"hush": True})
         if intent.action == "control.resume":
             try:
                 self.guardian.resume(source)
@@ -77,6 +79,9 @@ class Engine:
         if not decision.allowed:
             msg = ("That needs your explicit approval first: " if decision.needs_approval else "Not allowed: ") \
                   + decision.reason
+            if self.guardian.stopped:
+                msg = ("The emergency stop is on, so I've paused everything. "
+                       "Say \"Iris, resume\" or type resume, and I'll carry on.")
             if decision.needs_approval and source.startswith("owner."):
                 msg += ". Say or type 'approve' to allow exactly this once."
                 self._pending = (intent, corr)

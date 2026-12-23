@@ -113,7 +113,7 @@ def make_handler(engine: Engine, token: str):
             except (ValueError, json.JSONDecodeError) as e:
                 return self._send(400, {"error": str(e)})
             if self.path == "/stop":
-                return self._send(200, engine.handle("stop", source="owner.ui"))
+                return self._send(200, engine.handle("emergency stop", source="owner.ui"))
             if self.path == "/command":
                 text = body.get("text")
                 source = body.get("source", "owner.text")
