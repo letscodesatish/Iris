@@ -25,6 +25,9 @@ ACTIONS: dict[str, dict] = {
     "memory.correct":   {"risk": "low", "schema": {"subject": str, "content": str}},
     "memory.delete":    {"risk": "consequential", "schema": {"subject": str}},
     "app.launch":       {"risk": "low", "schema": {"app": str}},
+    "agent.run":        {"risk": "low", "schema": {"request": str}},       # a desktop task the owner asked for
+    "desk.step":        {"risk": "low", "schema": {"step": str, "window": str}},
+    "desk.sensitive":   {"risk": "consequential", "schema": {"step": str, "window": str}},  # send/buy/delete/terminal
     "briefing.show":    {"risk": "read", "schema": {}},
     "reason.local":     {"risk": "read", "schema": {"prompt": str}},
     "task.create":      {"risk": "low", "schema": {"objective": str}},
