@@ -19,8 +19,10 @@ SECRET = re.compile(
 _DIGITS = re.compile(r"\d[\d -]{7,}\d")          # long numbers: phone, card, account, Aadhaar-like
 
 EXTRACT = """Read the user's message and pull out facts the user states about THEMSELVES: name, age, birthday,
-studies (college, course, year), work, where they live, family, friends, pets, likes and dislikes, habits,
-routines, goals, plans, devices they use.
+studies (college, course, year), work, where they live, family, friends, pets, diet and food they eat, health,
+fitness, likes and dislikes, habits, routines, goals, plans, devices they use.
+The assistant is called Iris: "Iris" is never the user's name. Facts can sit inside a question ("as a
+vegetarian, how do I get protein?" means diet: vegetarian).
 
 Return JSON: {{"facts": [{{"subject": "...", "value": "..."}}]}}
 - subject: 1 to 4 lowercase words naming the attribute, e.g. "name", "birthday", "college", "course",
@@ -33,6 +35,12 @@ Return JSON: {{"facts": [{{"subject": "...", "value": "..."}}]}}
   not things the user asked you to look up or explain.
 - Never include passwords, PINs, OTPs, card, bank, Aadhaar or PAN numbers, or phone numbers.
 - No facts: {{"facts": []}}
+
+Examples:
+"my sister name is Riya" -> {{"facts": [{{"subject": "sister's name", "value": "Riya"}}]}}
+"no no, I mostly eat paneer and dal, remember this" -> {{"facts": [{{"subject": "diet", "value": "mostly eats paneer and dal"}}]}}
+"Iris, as a vegetarian how can I get more protein?" -> {{"facts": [{{"subject": "diet", "value": "vegetarian"}}]}}
+"what is the capital of Japan?" -> {{"facts": []}}
 
 KNOWN FACTS:
 {known}
@@ -48,6 +56,20 @@ _SHARES_SECRET = re.compile(SECRET.pattern + r".{0,20}?(\s*[:=]|\b(is|are|hai)\b
 
 def shares_secret(text: str) -> bool:
     return bool(_SHARES_SECRET.search(text)) and bool(re.search(r"\b(my|mera|meri|mere)\b", text, re.I))
+
+
+_REMEMBER_THIS = re.compile(r"\b(remember|yaad rakh\w*|note)\b\s*(this|that|it|karo|kar lo|lo)?\b", re.I)
+
+
+def asked_to_remember(text: str) -> bool:
+    return bool(_REMEMBER_THIS.search(text))
+
+
+def as_note(text: str) -> str:
+    """The owner's sentence as a note, without the "Iris, … remember this" around it."""
+    t = re.sub(r"^(ok(ay)?|so|yeah|no)?[,. ]*(hey )?iris[,. ]*", "", text.strip(), flags=re.I)
+    t = re.sub(r"[,. ]*(so )?(please )?(remember|yaad rakh\w*|note)( (this|that|it|karo|kar lo|lo))?[.!?]*$", "", t, flags=re.I)
+    return re.sub(r"^((no|so|uh|um|okay|ok|yeah)[,. ]+)+", "", t, flags=re.I).strip(" ,.")[:300]
 
 
 def mentions_self(text: str) -> bool:
@@ -100,6 +122,8 @@ def extract(model, message: str, facts: list[dict]) -> list[tuple[str, str]]:
             continue
         subject = normalise_subject(str(it.get("subject", "")))
         value = re.sub(r"\s+", " ", str(it.get("value", ""))).strip().strip(".")[:300]
+        if subject == "name" and value.lower() in ("iris", "hey iris"):
+            continue                                   # the assistant's name, not the owner's
         if subject and value and not is_secret(subject, value):
             out.append((subject, value))
     return out[:8]
