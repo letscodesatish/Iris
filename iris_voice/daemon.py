@@ -59,6 +59,8 @@ class Core:
                     yield d["delta"]
                 elif d.get("status") == "searching":
                     yield "Let me check. "           # spoken only; the chat shows the real answer
+                elif d.get("status") == "looking":
+                    yield "Let me look. "
                 elif d.get("done"):
                     done.update(d)
 
