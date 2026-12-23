@@ -15,9 +15,12 @@ from dataclasses import dataclass
 from .config import Config
 from .store import Store, new_id
 
-# risk: "read" (observe/analyse), "low" (reversible local), "consequential" (needs explicit approval)
+# risk: "read" (observe/analyse), "private" (reads the owner's personal data or screen: owner only),
+# "low" (reversible local), "consequential" (needs explicit approval)
 ACTIONS: dict[str, dict] = {
-    "memory.read":      {"risk": "read", "schema": {"query": str}},
+    "memory.read":      {"risk": "private", "schema": {"query": str}},
+    "memory.list":      {"risk": "private", "schema": {}},
+    "screen.read":      {"risk": "private", "schema": {}},
     "memory.write":     {"risk": "low", "schema": {"subject": str, "content": str}},
     "memory.correct":   {"risk": "low", "schema": {"subject": str, "content": str}},
     "memory.delete":    {"risk": "consequential", "schema": {"subject": str}},
@@ -125,11 +128,14 @@ class Guardian:
         if action == "spend" and args["amount_inr"] > self.cfg.ADDITIONAL_SPENDING_LIMIT_INR:
             return Decision(False, f"exceeds spending limit INR {self.cfg.ADDITIONAL_SPENDING_LIMIT_INR}")
         if source not in TRUSTED_SOURCES:
-            # Untrusted content (mail, web pages, documents, model output) may only trigger reads.
+            # Untrusted content (mail, web pages, documents, model output) may only trigger reads, and never
+            # reads of the owner's personal data or screen (that would let a web page pull them out).
+            if risk == "private":
+                return Decision(False, f"untrusted source {source!r} cannot read the owner's private data")
             if risk == "read":
                 return Decision(True, "read-only action from untrusted source")
             return Decision(False, f"untrusted source {source!r} cannot trigger {risk} actions")
-        if risk == "read":
+        if risk in ("read", "private"):
             return Decision(True, "read action")
         mode = self.cfg.AUTONOMY_MODE
         if risk == "consequential":
