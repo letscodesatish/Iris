@@ -57,6 +57,8 @@ class Core:
                 d = json.loads(line)
                 if "delta" in d:
                     yield d["delta"]
+                elif d.get("status") == "searching":
+                    yield "Let me check. "           # spoken only; the chat shows the real answer
                 elif d.get("done"):
                     done.update(d)
 
