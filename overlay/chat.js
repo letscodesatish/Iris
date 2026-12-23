@@ -51,6 +51,7 @@ function renderMsg(m) {
   if (m.voice) meta.appendChild(el('span', 'voice-tag', m.role === 'user' ? '🎙 heard' : '🔊 spoken'));
   if (m.meta) meta.appendChild(el('span', '', esc(m.meta)));
   if (meta.childNodes.length) col.appendChild(meta);
+  if (m.sources && m.sources.length) col.appendChild(sourceList(m.sources));
   row.appendChild(col);
   log.appendChild(row);
   m._bubble = bubble; m._col = col;
@@ -65,6 +66,7 @@ function finish(m, reply) {
   const bits = [];
   if (reply.latency_ms) bits.push(`${(reply.latency_ms / 1000).toFixed(1)} s`);
   if (reply.route === 'fast' || reply.route === 'control') bits.push('command');
+  if (reply.web) bits.push(reply.web_error ? 'web search failed' : '🌐 searched the web');
   m.meta = bits.join(' · ');
   m._bubble.className = 'bubble' + (m.error ? ' error' : '');
   m._bubble.innerHTML = md(m.text);
@@ -75,12 +77,26 @@ function finish(m, reply) {
     if (m.meta) meta.appendChild(el('span', '', esc(m.meta)));
     m._col.appendChild(meta);
   }
+  const oldSrc = m._col.querySelector('.sources'); if (oldSrc) oldSrc.remove();
+  m.sources = (reply.sources || []).filter((s) => /^https?:\/\//.test(s.url || '')).slice(0, 6);
+  if (m.sources.length) m._col.appendChild(sourceList(m.sources));
   if (reply.needs_approval) {
     const b = el('button', 'approve', 'Approve once');
     b.onclick = async () => { b.remove(); const r = await window.iris.approve(); add({ role: 'iris', text: r.text || '', error: !r.ok }); };
     m._col.appendChild(b);
   }
   save(); scroll();
+}
+
+// Numbered sources under a web answer; links open in the normal browser (main.js allows only http/https).
+function sourceList(sources) {
+  const box = el('div', 'sources');
+  sources.forEach((s, i) => {
+    const a = el('a', '', `<b>${i + 1}</b> ${esc(s.title || s.url)} <span>${esc([s.source, s.date].filter(Boolean).join(' · '))}</span>`);
+    a.href = s.url; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.title = s.url;
+    box.appendChild(a);
+  });
+  return box;
 }
 
 /* ---------- sending ---------- */
@@ -96,6 +112,11 @@ window.iris.on('chat:delta', ({ delta }) => {
   if (!current) return;
   current.text += delta;
   current._bubble.innerHTML = md(current.text);
+  scroll();
+});
+window.iris.on('chat:status', ({ status }) => {
+  if (!current || current.text || status !== 'searching') return;
+  current._bubble.innerHTML = '<span class="searching">Searching the web</span> <span class="typing"><i></i><i></i><i></i></span>';
   scroll();
 });
 window.iris.on('chat:done', ({ reply }) => {
@@ -146,7 +167,7 @@ $('new').onclick = async () => {
   input.focus();
 };
 window.iris.on('chat:focus', () => setTimeout(() => input.focus(), 30));
-window.iris.on('chat:demo', () => ask('What is an API? Answer in two short sentences, then give one tiny Python example.'));
+window.iris.on('chat:demo', (q) => ask(q || 'What is an API? Answer in two short sentences, then give one tiny Python example.'));
 
 /* ---------- restore ---------- */
 (async () => {
