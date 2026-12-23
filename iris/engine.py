@@ -2,12 +2,13 @@
 from __future__ import annotations
 
 import json
+import re
 import threading
 import time
 from collections import deque
 from pathlib import Path
 
-from . import control
+from . import control, research
 from .config import Config, DATA_DIR, load_config, now_local
 from .cortex import Intent, LocalModel, parse, persona
 from .guardian import Guardian
@@ -29,6 +30,7 @@ class Engine:
         self._lock = threading.Lock()
         self.started_at = time.time()
         self.last_model_latency_ms: int | None = None
+        self.last_web: dict[str, str | None] = {}   # channel -> tool used for the previous answer, if any
         self.model_wait_s = 12.0   # how long a question waits for Ollama to come up before giving up
         # Short rolling conversation per channel, so follow-up questions ("and what about…") make sense.
         self.history: dict[str, deque] = {"voice": deque(maxlen=12), "chat": deque(maxlen=16)}
@@ -47,8 +49,9 @@ class Engine:
             return [e for e in self.events if e["seq"] > seq]
 
     # ---- main entry ------------------------------------------------------------------------------
-    def handle(self, text: str, *, source: str = "owner.text", on_delta=None) -> dict:
-        """on_delta(str) receives answer text as it is generated (deep route only); it may raise to cancel."""
+    def handle(self, text: str, *, source: str = "owner.text", on_delta=None, on_status=None) -> dict:
+        """on_delta(str) receives answer text as it is generated (deep route only); it may raise to cancel.
+        on_status(str) hears progress such as "searching" (an internet lookup is under way)."""
         corr = new_id("corr")
         intent = parse(text)
         intent.raw, intent.source = text, source
@@ -75,11 +78,12 @@ class Engine:
                 msg += ". Say or type 'approve' to allow exactly this once."
                 self._pending = (intent, corr)
             return self._reply(corr, msg, intent, ok=False, extra={"needs_approval": decision.needs_approval})
-        return self._execute(intent, corr, source, on_delta)
+        return self._execute(intent, corr, source, on_delta, on_status)
 
     def reset_conversation(self, channel: str) -> None:
         if channel in self.history:
             self.history[channel].clear()
+        self.last_web.pop(channel, None)
 
     def approve_pending(self, source: str = "owner.ui") -> dict:
         pending = getattr(self, "_pending", None)
@@ -94,7 +98,7 @@ class Engine:
         return self._execute(intent, corr, source)
 
     # ---- execution ---------------------------------------------------------------------------------
-    def _execute(self, intent: Intent, corr: str, source: str, on_delta=None) -> dict:
+    def _execute(self, intent: Intent, corr: str, source: str, on_delta=None, on_status=None) -> dict:
         a, args = intent.action, intent.args
         if a == "memory.read":
             hits = self.memory.current(args["query"]) or self.memory.search(args["query"])
@@ -125,7 +129,7 @@ class Engine:
         if a == "app.launch":
             return self._launch(intent, corr, source)
         if a == "reason.local":
-            return self._reason(intent, corr, source, on_delta)
+            return self._reason(intent, corr, source, on_delta, on_status)
         return self._reply(corr, f"No executor for {a}.", intent, ok=False)
 
     def _launch(self, intent: Intent, corr: str, source: str) -> dict:
@@ -155,7 +159,7 @@ class Engine:
         return self._reply(corr, f"I started {app}, but couldn't confirm its window ({res.get('reason')}).",
                            intent, ok=False, extra={"task_id": task["id"], "evidence": res})
 
-    def _reason(self, intent: Intent, corr: str, source: str = "owner.text", on_delta=None) -> dict:
+    def _reason(self, intent: Intent, corr: str, source: str = "owner.text", on_delta=None, on_status=None) -> dict:
         ok, why = self.model.wait_available(self.model_wait_s)
         if not ok:
             return self._reply(corr, "My AI model isn't running right now, so I can't answer that. I'm trying to start "
@@ -164,33 +168,129 @@ class Engine:
         channel = "voice" if source == "owner.voice" else "chat"
         self.emit("thinking", correlation_id=corr, provider="ollama:" + self.model.model)
         prompt = intent.args["prompt"]
-        system = persona(channel, now_local(self.cfg).strftime("%A %d %B %Y, %I:%M %p"), self.cfg.VOICE_REPLY_WORDS)
+        now = now_local(self.cfg).strftime("%A %d %B %Y, %I:%M %p")
+        system = persona(channel, now, self.cfg.VOICE_REPLY_WORDS)
         facts = [h for h in self.memory.search(prompt.split()[-1] if prompt.split() else "", 5) if h["status"] == "confirmed"]
         if facts:
             system += "\n\nThings the user asked you to remember:\n" + "\n".join(f"- {h['subject']}: {h['content']}" for h in facts)
-        messages = [{"role": "system", "content": system}, *self.history[channel], {"role": "user", "content": prompt}]
+        history = list(self.history[channel])
+        user = {"role": "user", "content": prompt}
         max_tokens = 220 if channel == "voice" else 900
+        say = on_delta or (lambda _piece: None)
         t0 = time.perf_counter()
         parts: list[str] = []
+        sources: list[dict] = []
+        web_used, web_error = None, None
         try:
-            if on_delta:
-                for piece in self.model.stream(messages, max_tokens):
+            call = self._forced_lookup(prompt, history, channel) if self.cfg.WEB_ACCESS else None
+            if call is None:
+                tools = research.TOOLS if self.cfg.WEB_ACCESS else None
+                hint = research.TOOL_HINT if tools else ""
+                call = self._answer_or_lookup([{"role": "system", "content": system + hint}, *history, user],
+                                              max_tokens, tools, prompt, parts, say)
+            if call is not None:
+                name, args, *meant = call
+                question = meant[0] if meant else prompt
+                web_used = {"tool": name, **args}
+                if on_status:
+                    on_status("searching")
+                self.emit("searching", correlation_id=corr, tool=name, args=args)
+                try:
+                    found, sources = research.run_tool(name, args, channel)
+                    system += research.WEB_RULES
+                    # Results go right next to the question: a 4B model follows them far better there than in the
+                    # system prompt (it kept "correcting" fresh results from its 2024 memory).
+                    ask = {"role": "user", "content": research.with_results(question, found, now, channel)}
+                except Exception as e:  # offline, every source refused, place not found...
+                    web_error = str(e)
+                    system += research.SEARCH_FAILED
+                    ask = user
+                # The web text takes room in the 4K context, so only the last exchange of history comes along.
+                for piece in self.model.stream([{"role": "system", "content": system}, *history[-2:], ask], max_tokens):
                     parts.append(piece)
-                    on_delta(piece)            # raises if the listener went away -> generation stops
-            else:
-                parts.append(self.model.answer(messages, max_tokens)["text"])
+                    say(piece)                 # raises if the listener went away -> generation stops
         except Exception as e:  # network / timeout / listener gone
-            if parts:
-                text = "".join(parts).strip()
-            else:
+            if not parts:
                 return self._reply(corr, f"The local model failed: {e}", intent, ok=False, extra={"degraded": True})
         text = "".join(parts).strip() or "(no answer)"
         latency = round((time.perf_counter() - t0) * 1000)
         self.last_model_latency_ms = latency
-        self.history[channel].append({"role": "user", "content": prompt})
+        self.history[channel].append(user)
         self.history[channel].append({"role": "assistant", "content": text})
-        return self._reply(corr, text, intent, ok=True, level=2,
-                           extra={"latency_ms": latency, "provider": "ollama:" + self.model.model, "cost_inr": 0})
+        self.last_web[channel] = web_used["tool"] if web_used else None
+        extra = {"latency_ms": latency, "provider": "ollama:" + self.model.model, "cost_inr": 0}
+        if web_used:
+            extra.update(web=web_used, sources=sources[:6], web_error=web_error)
+        return self._reply(corr, text, intent, ok=True, level=2, extra=extra)
+
+    def _forced_lookup(self, prompt: str, history: list[dict], channel: str = "chat"):
+        """Questions that clearly need fresh information go straight to the right source."""
+        last = self.last_web.get(channel)
+        if last and history and research.is_follow_up(prompt):
+            # A follow-up to a web answer ("and in Mumbai?", "how old is he?") is looked up again: answering it
+            # from the previous results invented numbers for the wrong city in testing.
+            # The third item is the question as it should be answered: "and in Mumbai?" alone made the model
+            # answer about the previous city.
+            if last == "get_weather":
+                place = research.weather_place(prompt)
+                if place:
+                    return "get_weather", {"place": place}, f"What's the weather in {place}?"
+            query = self._search_query(prompt, history)
+            return "web_search", {"query": query}, f"{prompt} (meaning: {query})"
+        if research.is_weather(prompt):
+            place = research.weather_place(prompt, self.cfg.HOME_CITY)
+            return ("get_weather", {"place": place}) if place else None    # no place: the model asks which city
+        if research.is_news(prompt):
+            return ("get_news", {"topic": research.news_topic(prompt)})
+        if research.needs_web(prompt):
+            return ("web_search", {"query": self._search_query(prompt, history)})
+        return None
+
+    def _search_query(self, prompt: str, history: list[dict]) -> str:
+        """A follow-up like "and in Mumbai?" only makes sense with the conversation; ask the model to rewrite it."""
+        if not history or not research.is_follow_up(prompt):
+            return research.as_query(prompt)
+        earlier = [m["content"] for m in history if m["role"] == "user"][-2:]
+        fallback = research.as_query(" ".join(earlier[-1:] + [prompt]))
+        convo = "\n".join(f"{m['role']}: {m['content'][:300]}" for m in history[-4:])
+        try:
+            q = self.model.answer([{"role": "user", "content": research.REWRITE.format(convo=convo, last=prompt)}],
+                                  max_tokens=24)["text"]
+            q = q.strip().strip('"').splitlines()[0].strip() if q.strip() else ""
+        except Exception:
+            return fallback
+        # The model sometimes answers instead of rewriting: a query is short and isn't a sentence.
+        if not q or len(q.split()) > 12 or q.endswith(".") or ". " in q:
+            return fallback
+        return q[:200]
+
+    def _answer_or_lookup(self, messages, max_tokens, tools, prompt, parts, say):
+        """Stream the model's own answer, or return (tool, args) if it asks to look something up. The first
+        sentence is held back briefly so an "as of my last update…" answer can be replaced by a search."""
+        held, released = "", False
+        for kind, *rest in self.model.events(messages, max_tokens, tools):
+            if kind == "tool":
+                if rest[0] in ("web_search", "get_weather", "get_news"):
+                    return rest[0], dict(rest[1])
+                continue
+            piece = rest[0]
+            if released:
+                parts.append(piece)
+                say(piece)
+                continue
+            held += piece
+            if tools and research.DOUBT.search(held):
+                return "web_search", {"query": research.as_query(prompt)}
+            if len(held) >= 160 or (len(held) >= 60 and re.search(r"[.!?](\s|$)", held)):
+                released = True
+                parts.append(held)
+                say(held)
+        if not released and held:
+            if tools and research.DOUBT.search(held):
+                return "web_search", {"query": research.as_query(prompt)}
+            parts.append(held)
+            say(held)
+        return None
 
     def _reply(self, corr, text, intent: Intent, *, ok: bool, level: int = 1, visual=None, extra=None) -> dict:
         out = {"ok": ok, "text": text, "route": intent.route, "action": intent.action,
