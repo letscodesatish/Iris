@@ -121,7 +121,8 @@ window.iris.on('chat:delta', ({ delta }) => {
   scroll();
 });
 window.iris.on('chat:status', ({ status }) => {
-  const label = { searching: 'Searching the web', looking: 'Reading your screen', reading: 'Reading your screen aloud' }[status];
+  const label = { searching: 'Searching the web', looking: 'Reading your screen', reading: 'Reading your screen aloud',
+                  working: 'Working on it' }[status];
   if (!current || current.text || !label) return;
   current._bubble.innerHTML = `<span class="searching">${label}</span> <span class="typing"><i></i><i></i><i></i></span>`;
   scroll();
@@ -154,6 +155,10 @@ function note(text) {
 /* ---------- voice turns from the always-on mic ---------- */
 window.iris.on('core:events', (evs) => {
   for (const ev of evs) {
+    if (ev.kind === 'agent' && current && !current.text) {        // a desktop task: show the step in progress
+      current._bubble.innerHTML = `<span class="searching">Step ${ev.step}/${ev.total}: ${esc(ev.doing)}</span> <span class="typing"><i></i><i></i><i></i></span>`;
+      scroll();
+    }
     if (ev.kind === 'learned' && ev.facts && ev.facts.length) {
       note('🧠 Remembered: ' + ev.facts.map((f) => `${f.subject}: ${f.content}`).join(' · '));
     }
