@@ -1,8 +1,9 @@
 """Voice daemon: mic -> VAD -> Whisper -> wake/follow-up -> core /command -> Piper, with barge-in.
 
-Echo handling: there is no acoustic echo canceller yet. While Iris speaks we (a) require
-sustained, louder-than-playback speech for barge-in and (b) drop transcripts that mostly repeat
-what Iris just said. A headset avoids the problem entirely.
+Echo handling: there is no acoustic echo canceller yet. While Iris speaks we (a) keep transcribing
+the last couple of seconds of mic audio and stop on a stop word ("stop", "enough", "bas", "ruko"…)
+that Iris didn't just say herself, (b) still stop on sustained, louder-than-playback speech, and
+(c) drop transcripts that mostly repeat what Iris just said. A headset avoids the problem entirely.
 """
 from __future__ import annotations
 
@@ -16,7 +17,8 @@ from pathlib import Path
 
 import numpy as np
 
-from .engine import ROOT, SR, Tts, Vad, make_stt, sentences_from, split_wake
+from .engine import (ROOT, SR, StopSpotter, Tts, Vad, echo_sounds_like, heard_stop_over_playback, make_stt,
+                     sentences_from, split_wake, stop_request)
 
 DATA = ROOT / "data"
 METRICS = DATA / "voice_metrics.jsonl"
@@ -25,6 +27,8 @@ FOLLOW_UP_S = 10.0         # after Iris speaks, the next utterance needs no wake
 PUSH_TO_TALK_S = 8.0       # after Ctrl+Alt+I, the next sentence is taken without the wake word
 MIC_STALL_S = 10.0         # no audio for this long (e.g. after sleep) -> exit; the overlay restarts us
 BARGE_IN_MS = 250          # sustained speech needed to interrupt playback
+STOP_WINDOW_S = 2.0        # while Iris talks: transcribe this much recent mic audio…
+STOP_EVERY_S = 1.0         # …this often, looking for "stop" / "bas" / "ruko" (works best on a headset)
 
 
 class Core:
@@ -101,6 +105,16 @@ class VoiceLoop:
         self.last_spoken = ""
         self.follow_until = 0.0
         self.playback_rms = 0.0
+        self.cancel = threading.Event()      # "stop" said while Iris was still thinking: drop that answer
+        self._stt_lock = threading.Lock()
+        self._stop_buf = np.zeros(0, dtype=np.float32)
+        self._stop_last = 0.0
+        self._stop_busy = threading.Event()
+        try:
+            self.spotter = StopSpotter(DATA / "tmp")
+        except Exception as e:                    # keyword spotting is a bonus: never block voice over it
+            print(f"stop-word spotter unavailable: {e}", flush=True)
+            self.spotter = None
         # Warm-up: the first ONNX inference is slow (measured +500 ms TTS on the first reply), so pay it now.
         self.tts.synth("Ready.")
         self.stt.transcribe(np.zeros(SR, dtype=np.float32))
@@ -126,7 +140,7 @@ class VoiceLoop:
                 self.core.voice_state("listening", heard="")
                 self._chime()
             elif cmd == "hush":                   # the chat's "Stop reading" button
-                self.tts.interrupt()
+                self.interrupt_speech()
             elif cmd.startswith("say "):          # read-aloud asked for in the chat: speak it here
                 try:
                     text = json.loads(cmd[4:]).get("text", "")
@@ -135,6 +149,7 @@ class VoiceLoop:
                 if self.tts.playing.is_set():
                     self.tts.interrupt()
                     time.sleep(0.15)
+                self.cancel.clear()
                 threading.Thread(target=self._say, args=(text,), daemon=True).start()
 
     def _say(self, text: str):
@@ -187,7 +202,12 @@ class VoiceLoop:
                 last_audio = now
                 if self.tts.playing.is_set():
                     self._barge_in_check(chunk)
+                    self._spot_stop(chunk)
+                    self._stop_word_check(chunk)
                     continue
+                if len(self._stop_buf):
+                    self._stop_buf = np.zeros(0, dtype=np.float32)
+                    self.spotter and self.spotter.reset()
                 if speech_started is None and self.vad.speaking():
                     speech_started = time.perf_counter()
                 for seg in self.vad.feed(chunk):
@@ -215,8 +235,58 @@ class VoiceLoop:
         elif hasattr(self, "_barge_t0"):
             del self._barge_t0
 
+    def _spot_stop(self, chunk):
+        """Keyword spotter: hears "stop" / "enough" even over Iris's own voice. A hit that lines up with a
+        similar-sounding word Iris was saying at that moment ("stock", "step", "tough") is her own echo."""
+        if not self.spotter or not self.spotter.ready:
+            return
+        hit = self.spotter.feed(chunk)
+        if not hit:
+            return
+        near = self.tts.words_near(time.perf_counter() - 0.25)
+        if echo_sounds_like(hit, near):
+            log_metric(kind="stop_word_ignored", keyword=hit, near=" ".join(near))
+            return
+        self.interrupt_speech()
+        self.spotter.reset()
+        print(f"[stop over playback] spotted {hit}", flush=True)
+        log_metric(kind="stop_word", keyword=hit, by="spotter")
+
+    def _stop_word_check(self, chunk):
+        """Listen for "stop" while Iris is talking: every STOP_EVERY_S transcribe the last STOP_WINDOW_S of
+        mic audio (in the background, one at a time) and interrupt on a stop word Iris didn't just say."""
+        self._stop_buf = np.concatenate([self._stop_buf, chunk])[-int(SR * STOP_WINDOW_S):]
+        now = time.perf_counter()
+        if (now - self._stop_last < STOP_EVERY_S or self._stop_busy.is_set()
+                or len(self._stop_buf) < SR * 0.5 or float(np.sqrt(np.mean(self._stop_buf ** 2))) < 0.004):
+            return
+        self._stop_last = now
+        self._stop_busy.set()
+        audio, recent = self._stop_buf.copy(), self.tts.recent()
+        threading.Thread(target=self._stop_word_scan, args=(audio, recent, now), daemon=True).start()
+
+    def _stop_word_scan(self, audio, recent, t0):
+        try:
+            with self._stt_lock:
+                text = self.stt.transcribe(audio).text
+            if self.tts.playing.is_set() and heard_stop_over_playback(text, recent):
+                self.interrupt_speech()
+                self._stop_buf = np.zeros(0, dtype=np.float32)
+                print(f"[stop over playback] {text}", flush=True)
+                log_metric(kind="stop_word", heard=text, detect_ms=round((time.perf_counter() - t0) * 1000))
+        except Exception as e:                    # never let the listener die over one bad window
+            print(f"stop-word check failed: {e}", flush=True)
+        finally:
+            self._stop_busy.clear()
+
+    def interrupt_speech(self):
+        self.cancel.set()
+        self.tts.interrupt()
+        self.follow_until = time.time() + FOLLOW_UP_S   # "stop… now tell me X" needs no wake word
+
     def _handle(self, seg: np.ndarray, end_of_turn: float):
-        tr = self.stt.transcribe(seg)
+        with self._stt_lock:
+            tr = self.stt.transcribe(seg)
         if not tr.text:
             return
         # Self-trigger guard: ignore our own voice picked up by the mic.
@@ -229,6 +299,15 @@ class VoiceLoop:
         if not (woke or in_follow):
             return
         cmd = cmd if woke else tr.text.strip()
+        is_stop, rest = stop_request(cmd)
+        if is_stop:                               # "okay, stop" / "Iris, bas": go quiet, never ask the core
+            self.interrupt_speech()
+            log_metric(kind="stop_word", heard=tr.text, after_speech=True)
+            if not rest:
+                self.core.voice_state("listening", heard=cmd)
+                return
+            cmd = rest                            # "stop. repeat that in Hindi" -> do the rest
+        self.cancel.clear()
         if not cmd:
             self._speak(iter(["Yes?"]), end_of_turn, tr, stage={})
             return
@@ -252,7 +331,10 @@ class VoiceLoop:
 
         def deltas():
             yield first
-            yield from stream
+            for d in stream:
+                if self.cancel.is_set():
+                    return
+                yield d
         gen = sentences_from(deltas())
         try:
             self._speak(gen, end_of_turn, tr, {**stage, "route": "deep", "action": "reason.local"})
@@ -261,6 +343,8 @@ class VoiceLoop:
             stream.close()                        # if interrupted, this cancels generation in the core
 
     def _speak(self, sentences, end_of_turn, tr, stage):
+        if self.cancel.is_set():                  # told to stop while this answer was being prepared
+            return
         presence = self.core.presence()
         if presence in QUIET_MODES:
             for _ in sentences:
