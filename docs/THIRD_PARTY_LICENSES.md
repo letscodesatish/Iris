@@ -13,6 +13,10 @@
 | piper-tts | 1.9.2 (pip) | GPL-3.0 | TTS engine (separate process, not redistributed) | **check before any distribution** |
 | Piper voices | see docs/VOICE.md table | per voice | TTS | model cards read 2026-12-22 |
 | sounddevice, numpy, comtypes | pip | MIT / BSD / MIT | audio I/O, SAPI bridge | not re-read |
+| Open-Meteo (weather + geocoding API) | free API, no key | data CC BY 4.0 | weather answers | attribution shown as the answer's source |
+| Wikipedia (search + intro extracts) | MediaWiki API | text CC BY-SA 4.0 | web answers fallback | descriptive User-Agent as Wikimedia asks |
+| Brave Search, DuckDuckGo (results pages) | web pages, no API key | site terms | web search | automated reading of results pages may not be allowed by their terms; personal low-volume use, see KNOWN_ISSUES |
+| Google News (RSS feed) | public RSS | Google terms | headlines | feed meant for readers; titles + links only |
 | Segoe UI / Nirmala UI | Windows system fonts | Microsoft, system use | UI text | not bundled |
 
 Assets: the iris core, the app/tray icon (`tools/make_icon.py` -> `overlay/assets/`) and all sounds are procedurally generated (original work).
