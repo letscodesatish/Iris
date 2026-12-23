@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img alt="version" src="https://img.shields.io/badge/version-1.3.0-a78bfa">
+  <img alt="version" src="https://img.shields.io/badge/version-1.3.1-a78bfa">
   <img alt="platform" src="https://img.shields.io/badge/platform-Windows%2011-7aa2ff">
   <img alt="cost" src="https://img.shields.io/badge/running%20cost-%E2%82%B90-5eead4">
   <img alt="python" src="https://img.shields.io/badge/python-3.10%20%7C%203.11%2B-informational">
@@ -165,6 +165,7 @@ python -m unittest discover -s tests                         # core (stdlib only
 
 | Version | What it adds |
 |---|---|
+| **1.3.1** | Read-aloud understands how people actually ask (“read the article on the screen”, “don't give me a summary, just read it”); memory finds facts however they're asked, learns diet and facts inside questions, keeps “remember this” as a note. |
 | **1.3.0** | Read-aloud: the main text of your window read out word for word (OCR line positions separate the body from menus and sidebars), from voice or chat, with Stop reading. |
 | **1.2.0** | Personal memory: learns facts about you from conversation, uses them in every answer, “what do you know about me?”, secrets refused. Screen reading on request with Windows OCR, owner-only. |
 | **1.1.0** | Answers from the internet: search (Brave → DuckDuckGo → Wikipedia), news headlines, weather; rules + the model + a doubt check decide when to search; follow-ups re-search; sources in the chat; “Let me check.” in voice. |

@@ -2,6 +2,19 @@
 
 All notable changes to Iris. Versions follow [semantic versioning](https://semver.org).
 
+## [1.3.1] - 2026-12-23
+### Fixed (found in real use)
+- Read-aloud gave a summary for "read the article on the screen", "read on behalf of me" and "don't give me
+  summary, only read it" (speech recognition heard "summary" as "somebody"). Any read request now reads word for
+  word unless it asks to summarise or explain; "don't summarise", "line by line" and "word by word" always read.
+- "What is my sister name?" found nothing because the fact was saved as "sister's name". Facts are now matched
+  by their words, and a question with no matching fact goes to the model, which sees the whole profile.
+- Food habits weren't learned, and a question starting "Iris, as a vegetarian…" saved "Iris" as the owner's
+  name. The extractor now covers diet, health and fitness, reads facts inside questions, never takes "Iris" as
+  the name, and "remember this" keeps the sentence as a note when no fact can be pulled out.
+- Closing the engine waits for background learning before closing the database (tests could crash when a
+  learning thread was still writing).
+
 ## [1.3.0] - 2026-12-23
 ### Added
 - Read-aloud: "read this to me", "read this email", "padh ke sunao", "पढ़ो" read the main text of the owner's
