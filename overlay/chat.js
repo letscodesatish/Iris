@@ -67,6 +67,7 @@ function finish(m, reply) {
   if (reply.latency_ms) bits.push(`${(reply.latency_ms / 1000).toFixed(1)} s`);
   if (reply.route === 'fast' || reply.route === 'control') bits.push('command');
   if (reply.web) bits.push(reply.web_error ? 'web search failed' : '🌐 searched the web');
+  if (reply.screen) bits.push(`👁 read ${reply.screen.app.replace(/\.exe$/i, '')}`);
   m.meta = bits.join(' · ');
   m._bubble.className = 'bubble' + (m.error ? ' error' : '');
   m._bubble.innerHTML = md(m.text);
@@ -115,8 +116,9 @@ window.iris.on('chat:delta', ({ delta }) => {
   scroll();
 });
 window.iris.on('chat:status', ({ status }) => {
-  if (!current || current.text || status !== 'searching') return;
-  current._bubble.innerHTML = '<span class="searching">Searching the web</span> <span class="typing"><i></i><i></i><i></i></span>';
+  const label = { searching: 'Searching the web', looking: 'Reading your screen' }[status];
+  if (!current || current.text || !label) return;
+  current._bubble.innerHTML = `<span class="searching">${label}</span> <span class="typing"><i></i><i></i><i></i></span>`;
   scroll();
 });
 window.iris.on('chat:done', ({ reply }) => {
@@ -126,9 +128,19 @@ window.iris.on('chat:done', ({ reply }) => {
   input.focus();
 });
 
+// A quiet line in the conversation (not a message): what Iris just learned about the owner.
+function note(text) {
+  $('empty').style.display = 'none';
+  log.appendChild(el('div', 'note', esc(text)));
+  scroll();
+}
+
 /* ---------- voice turns from the always-on mic ---------- */
 window.iris.on('core:events', (evs) => {
   for (const ev of evs) {
+    if (ev.kind === 'learned' && ev.facts && ev.facts.length) {
+      note('🧠 Remembered: ' + ev.facts.map((f) => `${f.subject}: ${f.content}`).join(' · '));
+    }
     if (ev.kind === 'reply' && ev.source === 'owner.voice') {
       if (ev.input) add({ role: 'user', text: ev.input, voice: true });
       const m = add({ role: 'iris', text: '', voice: true });
