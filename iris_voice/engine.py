@@ -177,6 +177,135 @@ def split_wake(text: str) -> tuple[bool, str]:
         return False, text.strip()
     return True, text[m.end():].strip().rstrip(".!")
 
+# ---------------------------------------------------------------- stop words
+# "Stop" is handled here in the voice process, never sent to the core: in the core a bare "stop" is the
+# emergency stop (cancels all work until "resume"), which is not what "okay, stop" means mid-sentence.
+_STOP = re.compile(
+    r"\b(stop(ped|ping)?|enough|shut up|be quiet|quiet|silence|pause|hold on|cancel|bas|ruko|roko|ruk jao|"
+    r"chup|chup karo|band karo|khamosh)\b|रुको|रोको|रुक जाओ|बस|चुप|बंद करो", re.I)
+_FILLER = {"ok", "okay", "okey", "oh", "no", "just", "now", "then", "please", "iris", "hey", "so", "yeah",
+           "yes", "alright", "right", "well", "um", "uh", "hm", "hmm", "that's", "thats", "it's", "its", "to",
+           "and", "but", "the", "reading", "talking", "speaking", "it", "that", "now", "already", "kar", "karo",
+           "do", "ji", "accha", "theek", "hai", "fine", "good", "nice", "thank", "thanks", "you", "is", "all"}
+_NOT_STOP = re.compile(r"\b(why|don'?t|do not|didn'?t|never|emergency|how|when|where|what|bus stop|"
+                       r"stop ?watch|non.?stop)\b", re.I)
+
+
+def _words(text: str) -> list[str]:
+    return re.findall(r"[\w']+|[\u0900-\u097F]+", text.lower())
+
+
+def stop_request(text: str) -> tuple[bool, str]:
+    """Is this utterance the owner telling Iris to stop talking? Returns (stop, rest): "Okay, stop." ->
+    (True, ""); "Stop. Repeat that in Hindi." -> (True, "Repeat that in Hindi."); "Why did you stop?" ->
+    (False, ...). Only short utterances made of stop words and fillers count, so questions that merely
+    contain the word don't."""
+    t = text.strip()
+    if not t or not _STOP.search(t) or _NOT_STOP.search(t):
+        return False, t
+    # split into sentences; leading sentences that are only stop words + fillers are the stop part
+    parts = [p for p in re.split(r"(?<=[.!?।])\s+", t) if p.strip()]
+    stop_seen, rest = False, []
+    for i, p in enumerate(parts):
+        words = [w for w in _words(_STOP.sub(" ", p)) if w not in _FILLER]
+        if _STOP.search(p) and len(words) <= 1:
+            stop_seen = True
+            continue
+        if not words:                            # "Okay." before "Now stop."
+            continue
+        rest = parts[i:]
+        break
+    if not stop_seen:
+        return False, t
+    return True, " ".join(rest).strip()
+
+
+def heard_stop_over_playback(transcript: str, recent_spoken: str) -> bool:
+    """While Iris is talking the mic also hears Iris. A stop word counts only if Iris didn't just say that
+    word herself (the transcript of an echo can only contain words Iris spoke), so reading an article that
+    says "stop" doesn't stop the reading. The transcript is mostly echo, so only negations right next to the
+    word ("don't stop", "why stop", "bus stop") cancel it."""
+    if not transcript:
+        return False
+    said = set(_words(recent_spoken))
+    for m in _STOP.finditer(transcript):
+        before, after = transcript[max(0, m.start() - 12):m.start()].lower(), transcript[m.end():m.end() + 6].lower()
+        if re.search(r"(don'?t|not|never|why|bus|non)\W*$", before) or re.match(r"\W*watch", after):
+            continue
+        if not set(_words(m.group(0))) <= said:
+            return True
+    return False
+
+class StopSpotter:
+    """Streaming keyword spotter for "stop" / "enough" while Iris is talking (sherpa-onnx KWS, zipformer
+    gigaspeech 3.3M, Apache-2.0). Unlike full speech recognition, which drops a short "stop" as soon as
+    Iris's own voice is also in the mic, a spotter only looks for its keywords, so it still hears "stop"
+    over playback: in tests it caught it with Iris's voice at up to a quarter of the owner's loudness, for
+    about 30 ms of CPU per second of audio. Missing model -> disabled (stop still works after speech)."""
+    DIR = MODELS / "kws" / "sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01"
+    # sentencepiece pieces of the words in this model's vocabulary (so no tokenizer is needed at runtime)
+    KEYWORDS = "▁ST O P :2.0 #0.12 @STOP\n▁EN O UGH :2.0 #0.12 @ENOUGH\n"
+
+    def __init__(self, tmp_dir: Path):
+        self.kws, self.s = None, None
+        if not (self.DIR / "tokens.txt").exists():
+            return
+        import sherpa_onnx
+        tmp_dir.mkdir(parents=True, exist_ok=True)
+        kw = tmp_dir / "stop_keywords.txt"
+        kw.write_text(self.KEYWORDS, encoding="utf-8")
+        m = "epoch-12-avg-2-chunk-16-left-64.int8.onnx"
+        self.kws = sherpa_onnx.KeywordSpotter(
+            tokens=str(self.DIR / "tokens.txt"), encoder=str(self.DIR / f"encoder-{m}"),
+            decoder=str(self.DIR / f"decoder-{m}"), joiner=str(self.DIR / f"joiner-{m}"),
+            keywords_file=str(kw), num_threads=1, num_trailing_blanks=1)
+
+    @property
+    def ready(self) -> bool:
+        return self.kws is not None
+
+    WINDOW = 2.0   # each stream listens for 2 s then starts fresh: a long-running stream goes deaf over echo
+
+    def reset(self) -> None:
+        self.s = None
+
+    def feed(self, chunk: np.ndarray) -> str | None:
+        """Feed 16 kHz mono audio; returns "STOP" / "ENOUGH" when heard, else None. Two streams, started
+        a second apart, so every word falls wholly inside one stream's fresh window."""
+        if self.kws is None:
+            return None
+        if self.s is None:
+            self.s = [[self.kws.create_stream(), 0.0], [self.kws.create_stream(), -self.WINDOW / 2]]
+        hit = None
+        for slot in self.s:
+            if slot[1] >= self.WINDOW:
+                slot[0], slot[1] = self.kws.create_stream(), 0.0
+            slot[1] += len(chunk) / SR
+            if slot[1] <= 0:
+                continue
+            st = slot[0]
+            st.accept_waveform(SR, chunk)
+            while self.kws.is_ready(st):
+                self.kws.decode_stream(st)
+                r = self.kws.get_result(st)
+                if r:
+                    hit = hit or r
+                    self.kws.reset_stream(st)
+        if hit:
+            self.s = None
+        return hit
+
+
+def echo_sounds_like(keyword: str, words: list[str]) -> bool:
+    """Could Iris's own words (those playing when the keyword was heard) have produced this keyword?
+    "stock", "step", "startup" set the spotter off in tests, "stuff" and "tough" sound like "enough"."""
+    for w in words:
+        if keyword == "STOP" and (w.startswith(("st", "sp")) or "top" in w):
+            return True
+        if keyword == "ENOUGH" and ("nough" in w or "ough" in w or "uff" in w or w.startswith(("enou", "inno"))):
+            return True
+    return False
+
 # ---------------------------------------------------------------- TTS
 _DEVANAGARI = re.compile(r"[\u0900-\u097F]")
 
@@ -229,6 +358,29 @@ class Tts:
         self.tier = "piper" if self.voices["en"][0] == en_voice else "piper-hi + sapi-en (emergency)"
         self._stop = threading.Event()
         self.playing = threading.Event()
+        self._recent: list[str] = []          # the sentences being / just spoken (for the echo check)
+        self._timeline: list[tuple[float, float, str]] = []   # (start, seconds, sentence) as played
+
+    def recent(self) -> str:
+        return " ".join(self._recent)
+
+    def _now_playing(self, sentence: str, seconds: float = 0.0, start: float | None = None) -> None:
+        self._recent = (self._recent + [sentence])[-3:]
+        self._timeline = (self._timeline + [(time.perf_counter() if start is None else start, seconds, sentence)])[-4:]
+
+    def words_near(self, t: float, before: float = 1.6, after: float = 0.5) -> list[str]:
+        """The words Iris was most likely saying between t-before and t+after, assuming words are spread
+        evenly across each sentence's playing time."""
+        out = []
+        for start, dur, sentence in self._timeline:
+            words = _words(sentence)
+            if not words or dur <= 0 or start > t + after or start + dur < t - before:
+                continue
+            for i, w in enumerate(words):
+                at = start + dur * (i + 0.5) / len(words)
+                if t - before <= at <= t + after:
+                    out.append(w)
+        return out
 
     def pick(self, text: str):
         return self.voices.get("hi" if _DEVANAGARI.search(text) and "hi" in self.voices else "en")
@@ -255,6 +407,7 @@ class Tts:
                 if not sentence or self._stop.is_set():
                     break
                 audio, sr, voice_name = self.synth(sentence)
+                self._now_playing(sentence, len(audio) / sr)
                 if first is None:
                     first = round((time.perf_counter() - t0) * 1000)
                     on_first_audio and on_first_audio(first)
@@ -288,7 +441,10 @@ class Tts:
                 if not sentence:
                     continue
                 audio, sr, voice_name = self.synth(sentence)
+                if self._stop.is_set():
+                    break
                 spoken.append(sentence)
+                self._now_playing(sentence, len(audio) / sr)
                 if first is None:
                     first = round((time.perf_counter() - t0) * 1000)
                     on_first_audio and on_first_audio(first)
