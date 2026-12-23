@@ -50,7 +50,8 @@ class Config:
     STT_ENGINE: str = "parakeet"
     VOICE_REPLY_WORDS: int = 60          # spoken answers are kept short; the chat window has no such limit
     WEB_ACCESS: bool = True              # look things up online (free sources, no account): see iris/web.py
-    HOME_CITY: str = ""                  # used for "what's the weather?" when no place is named
+    HOME_CITY: str = ""                  # used for "what's the weather?" when no place is named (else the learned city)
+    LEARN_ABOUT_ME: bool = True          # pick up personal facts the owner mentions and remember them locally
     # Applications CONTROL may launch. name -> command (resolved on PATH or absolute).
     APP_ALLOWLIST: dict = field(default_factory=lambda: {
         "notepad": "notepad.exe",
