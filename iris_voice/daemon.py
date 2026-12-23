@@ -118,12 +118,33 @@ class VoiceLoop:
         sentence without the wake word, with a short chime so you know Iris is listening."""
         import sys
         for line in sys.stdin:
-            if line.strip() == "listen":
+            cmd = line.strip()
+            if cmd == "listen":
                 if self.tts.playing.is_set():
                     self.tts.interrupt()
                 self.follow_until = time.time() + PUSH_TO_TALK_S
                 self.core.voice_state("listening", heard="")
                 self._chime()
+            elif cmd == "hush":                   # the chat's "Stop reading" button
+                self.tts.interrupt()
+            elif cmd.startswith("say "):          # read-aloud asked for in the chat: speak it here
+                try:
+                    text = json.loads(cmd[4:]).get("text", "")
+                except ValueError:
+                    continue
+                if self.tts.playing.is_set():
+                    self.tts.interrupt()
+                    time.sleep(0.15)
+                threading.Thread(target=self._say, args=(text,), daemon=True).start()
+
+    def _say(self, text: str):
+        if self.core.presence() in QUIET_MODES:
+            return
+        self.core.voice_state("speaking")
+        res = self.tts.speak_stream(sentences_from(iter([text])))
+        self.last_spoken = res["spoken"]
+        self.core.voice_state("listening")
+        log_metric(kind="read_aloud", chars=len(text), interrupted=res["interrupted"], tts_first_ms=res["first_audio_ms"])
 
     def _chime(self):
         import sounddevice as sd
