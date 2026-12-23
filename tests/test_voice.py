@@ -59,7 +59,7 @@ class SttTests(unittest.TestCase):
     def test_english_and_hindi_wake_and_command(self):
         from iris.cortex import parse
         cases = {"en_wake_open.wav": "app.launch", "en_wake_brief.wav": "briefing.show",
-                 "en_wake_remember.wav": "memory.write", "en_stop.wav": "control.stop",
+                 "en_wake_remember.wav": "memory.write", "en_stop.wav": "control.hush",
                  "hi_wake_brief.wav": "briefing.show"}
         cases.update({k.replace("en_", "en2_"): v for k, v in cases.items() if k.startswith("en_")})  # second voice
         for f, action in cases.items():
@@ -83,7 +83,7 @@ class ParakeetTests(unittest.TestCase):
         from iris_voice.__main__ import read_wav_16k
         from iris_voice.engine import ParakeetStt
         stt = ParakeetStt()
-        cases = {"wake_open": "app.launch", "wake_brief": "briefing.show", "wake_remember": "memory.write", "stop": "control.stop"}
+        cases = {"wake_open": "app.launch", "wake_brief": "briefing.show", "wake_remember": "memory.write", "stop": "control.hush"}
         for prefix in ("en_", "en2_"):
             for name, action in cases.items():
                 tr = stt.transcribe(read_wav_16k(str(ROOT / "data" / "voice_test" / f"{prefix}{name}.wav")))

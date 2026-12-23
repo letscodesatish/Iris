@@ -36,9 +36,13 @@ class RoutingTests(unittest.TestCase):
         self.assertEqual(parse("notepad kholo").args, {"app": "notepad"})
         self.assertEqual(parse("नोट पेद खोलो").args, {"app": "notepad"})       # measured Whisper spelling
         self.assertEqual(parse("आज मुझे क्या करना है").action, "briefing.show")
-        self.assertEqual(parse("रुको").action, "control.stop")
+        self.assertEqual(parse("रुको").action, "control.hush")
         self.assertEqual(parse("explain how a GPU works").action, "reason.local")
-        self.assertEqual(parse("stop").action, "control.stop")
+        self.assertEqual(parse("stop").action, "control.hush")      # plain stop = stop talking
+        self.assertEqual(parse("Okay, stop.").action, "control.hush")
+        self.assertEqual(parse("emergency stop").action, "control.stop")
+        self.assertEqual(parse("stop everything").action, "control.stop")
+        self.assertEqual(parse("how do I stop procrastinating").action, "reason.local")
         self.assertEqual(parse("remember that sponsor deadline is Friday").args,
                          {"subject": "sponsor deadline", "content": "Friday"})
         self.assertEqual(parse("what should I do today?").action, "briefing.show")
@@ -152,9 +156,14 @@ class TaskAndRecoveryTests(unittest.TestCase):  # AT-16
             e = make_engine(d)
             e.handle("add task: edit sponsor video")
             e.tasks.create("queued work", trigger="test")
-            r = e.handle("stop")
+            r = e.handle("stop")                      # plain stop: just stop talking
+            self.assertTrue(r["hush"])
+            self.assertTrue(e.handle("remember that a is b")["ok"])
+            r = e.handle("emergency stop")
             self.assertGreaterEqual(r["cancelled"], 1)
-            self.assertFalse(e.handle("remember that x is y")["ok"])
+            blocked = e.handle("remember that x is y")
+            self.assertFalse(blocked["ok"])
+            self.assertIn("resume", blocked["text"])
             e.handle("resume")
             self.assertTrue(e.handle("remember that x is y")["ok"])
             e.close()
