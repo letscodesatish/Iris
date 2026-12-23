@@ -15,3 +15,6 @@ data/hotwords.txt
 
 # voice samples whose licence was never obtained: not published
 docs/evidence/voice/hi_IN-rohan-*
+
+# screen reading: temporary capture images and the OCR script (images are deleted right after OCR)
+data/tmp/

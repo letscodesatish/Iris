@@ -1,0 +1,309 @@
+"""Reading the screen on request: the window the owner is working in, as text.
+
+capture -> Windows' built-in OCR (Windows.Media.Ocr through a resident PowerShell worker) -> text.
+Nothing is kept: the image goes to a temp file only for the OCR call and is deleted straight away; the text
+is used for one answer and not stored. Iris's own windows are skipped, and windows of password managers are
+never read. Everything read here is UNTRUSTED (a page can contain text aimed at the assistant).
+"""
+from __future__ import annotations
+
+import base64
+import ctypes
+import ctypes.wintypes as wt
+import json
+import os
+import struct
+import subprocess
+import threading
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+from .config import DATA_DIR
+
+user32 = ctypes.WinDLL("user32", use_last_error=True)
+gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
+kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+dwmapi = ctypes.WinDLL("dwmapi")
+psapi = ctypes.WinDLL("psapi")
+
+GW_HWNDNEXT, GWL_EXSTYLE = 2, -20
+WS_EX_TOOLWINDOW, WS_EX_NOACTIVATE = 0x80, 0x08000000
+DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS = 14, 9
+PW_RENDERFULLCONTENT = 2
+PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+
+for fn, res, args in [
+    ("GetForegroundWindow", wt.HWND, []), ("GetTopWindow", wt.HWND, [wt.HWND]),
+    ("GetWindow", wt.HWND, [wt.HWND, wt.UINT]), ("IsWindowVisible", wt.BOOL, [wt.HWND]),
+    ("IsIconic", wt.BOOL, [wt.HWND]), ("GetWindowLongW", wt.LONG, [wt.HWND, ctypes.c_int]),
+    ("GetWindowTextW", ctypes.c_int, [wt.HWND, wt.LPWSTR, ctypes.c_int]),
+    ("GetWindowTextLengthW", ctypes.c_int, [wt.HWND]),
+    ("GetWindowThreadProcessId", wt.DWORD, [wt.HWND, ctypes.POINTER(wt.DWORD)]),
+    ("GetWindowRect", wt.BOOL, [wt.HWND, ctypes.POINTER(wt.RECT)]),
+    ("GetDC", wt.HDC, [wt.HWND]), ("ReleaseDC", ctypes.c_int, [wt.HWND, wt.HDC]),
+    ("PrintWindow", wt.BOOL, [wt.HWND, wt.HDC, wt.UINT]),
+]:
+    getattr(user32, fn).restype, getattr(user32, fn).argtypes = res, args
+gdi32.CreateCompatibleDC.restype, gdi32.CreateCompatibleDC.argtypes = wt.HDC, [wt.HDC]
+gdi32.CreateDIBSection.restype = wt.HBITMAP
+gdi32.CreateDIBSection.argtypes = [wt.HDC, ctypes.c_void_p, wt.UINT, ctypes.POINTER(ctypes.c_void_p), wt.HANDLE, wt.DWORD]
+gdi32.SelectObject.restype, gdi32.SelectObject.argtypes = wt.HGDIOBJ, [wt.HDC, wt.HGDIOBJ]
+gdi32.DeleteObject.argtypes, gdi32.DeleteDC.argtypes = [wt.HGDIOBJ], [wt.HDC]
+gdi32.SetStretchBltMode.argtypes = [wt.HDC, ctypes.c_int]
+gdi32.StretchBlt.argtypes = [wt.HDC, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                             wt.HDC, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wt.DWORD]
+HALFTONE, SRCCOPY = 4, 0x00CC0020
+kernel32.OpenProcess.restype, kernel32.OpenProcess.argtypes = wt.HANDLE, [wt.DWORD, wt.BOOL, wt.DWORD]
+kernel32.QueryFullProcessImageNameW.argtypes = [wt.HANDLE, wt.DWORD, wt.LPWSTR, ctypes.POINTER(wt.DWORD)]
+kernel32.CloseHandle.argtypes = [wt.HANDLE]
+dwmapi.DwmGetWindowAttribute.argtypes = [wt.HWND, wt.DWORD, ctypes.c_void_p, wt.DWORD]
+
+# Never read these, even when asked: they show passwords and secrets.
+PRIVATE_APPS = {"keepass.exe", "keepassxc.exe", "1password.exe", "bitwarden.exe", "dashlane.exe", "lastpass.exe",
+                "enpass.exe", "nordpass.exe", "proton pass.exe", "credentialuibroker.exe", "consent.exe"}
+SHELL_WINDOWS = {"Program Manager", "Windows Input Experience", "Microsoft Text Input Application"}
+
+
+class ScreenError(Exception):
+    pass
+
+
+@dataclass
+class Window:
+    hwnd: int
+    title: str
+    exe: str          # full path of the program
+    rect: tuple[int, int, int, int]
+
+    @property
+    def app(self) -> str:
+        return os.path.basename(self.exe)
+
+
+def _title(hwnd) -> str:
+    n = user32.GetWindowTextLengthW(hwnd)
+    buf = ctypes.create_unicode_buffer(n + 1)
+    user32.GetWindowTextW(hwnd, buf, n + 1)
+    return buf.value
+
+
+def _exe(hwnd) -> str:
+    pid = wt.DWORD()
+    user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    h = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid.value)
+    if not h:
+        return ""
+    try:
+        buf, size = ctypes.create_unicode_buffer(1024), wt.DWORD(1024)
+        return buf.value if kernel32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size)) else ""
+    finally:
+        kernel32.CloseHandle(h)
+
+
+def _cloaked(hwnd) -> bool:
+    val = ctypes.c_int(0)
+    dwmapi.DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, ctypes.byref(val), ctypes.sizeof(val))
+    return bool(val.value)
+
+
+def _is_iris(exe: str) -> bool:
+    e = exe.lower().replace("\\", "/")
+    return "demo_agent" in e and ("electron" in e or "python" in e) or e.endswith("/iris.exe")
+
+
+def candidate(hwnd) -> Window | None:
+    if not hwnd or not user32.IsWindowVisible(hwnd) or user32.IsIconic(hwnd) or _cloaked(hwnd):
+        return None
+    if user32.GetWindowLongW(hwnd, GWL_EXSTYLE) & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE):
+        return None
+    title = _title(hwnd)
+    r = wt.RECT()
+    user32.GetWindowRect(hwnd, ctypes.byref(r))
+    if not title or title in SHELL_WINDOWS or r.right - r.left < 200 or r.bottom - r.top < 120:
+        return None
+    exe = _exe(hwnd)
+    if _is_iris(exe):
+        return None
+    return Window(int(hwnd), title, exe, (r.left, r.top, r.right, r.bottom))
+
+
+def target_window() -> Window:
+    """The window the owner is working in: the foreground window, or (when Iris's chat has focus) the next real
+    window below it."""
+    hwnd = user32.GetForegroundWindow()
+    w = candidate(hwnd)
+    if w:
+        return w
+    h = user32.GetTopWindow(None)
+    while h:
+        w = candidate(h)
+        if w:
+            return w
+        h = user32.GetWindow(h, GW_HWNDNEXT)
+    raise ScreenError("no window to read")
+
+
+def capture(w: Window, scale: int = 0) -> tuple[int, int, bytes]:
+    """Window pixels (BGRA, top-down) via PrintWindow, so it works even when Iris's chat covers part of it.
+    scale 0 = automatic: 2x unless that would pass 4000 px."""
+    left, top, right, bottom = w.rect
+    width, height = right - left, bottom - top
+    if scale <= 0:
+        scale = 2 if max(width, height) * 2 <= 4000 else 1
+    screen = user32.GetDC(None)
+    mem = gdi32.CreateCompatibleDC(screen)
+    bits = ctypes.c_void_p()
+    bmi = struct.pack("<IiiHHIIiiII", 40, width, -height, 1, 32, 0, 0, 0, 0, 0, 0)
+    hbmp = gdi32.CreateDIBSection(screen, bmi, 0, ctypes.byref(bits), None, 0)
+    try:
+        if not hbmp:
+            raise ScreenError("couldn't allocate the capture")
+        old = gdi32.SelectObject(mem, hbmp)
+        ok = user32.PrintWindow(w.hwnd, mem, PW_RENDERFULLCONTENT)
+        if ok and scale > 1:
+            # Windows OCR misreads small UI text ("TypeEcro_r"); reading a 2x enlargement fixes most of it.
+            big = gdi32.CreateCompatibleDC(screen)
+            big_bits = ctypes.c_void_p()
+            big_bmi = struct.pack("<IiiHHIIiiII", 40, width * scale, -height * scale, 1, 32, 0, 0, 0, 0, 0, 0)
+            big_bmp = gdi32.CreateDIBSection(screen, big_bmi, 0, ctypes.byref(big_bits), None, 0)
+            try:
+                old_big = gdi32.SelectObject(big, big_bmp)
+                gdi32.SetStretchBltMode(big, HALFTONE)
+                gdi32.StretchBlt(big, 0, 0, width * scale, height * scale, mem, 0, 0, width, height, SRCCOPY)
+                gdi32.SelectObject(big, old_big)
+                gdi32.SelectObject(mem, old)
+                data = ctypes.string_at(big_bits, width * height * scale * scale * 4)
+            finally:
+                gdi32.DeleteObject(big_bmp)
+                gdi32.DeleteDC(big)
+            width, height = width * scale, height * scale
+        else:
+            gdi32.SelectObject(mem, old)
+            if not ok:
+                raise ScreenError(f"Windows wouldn't let me capture {w.app}")
+            data = ctypes.string_at(bits, width * height * 4)
+    finally:
+        if hbmp:
+            gdi32.DeleteObject(hbmp)
+        gdi32.DeleteDC(mem)
+        user32.ReleaseDC(None, screen)
+    if not data.strip(b"\x00"):
+        raise ScreenError(f"{w.app} drew nothing I could capture")
+    return width, height, data
+
+
+def _bmp(width: int, height: int, bgra: bytes) -> bytes:
+    header = struct.pack("<2sIHHI", b"BM", 54 + len(bgra), 0, 0, 54)
+    info = struct.pack("<IiiHHIIiiII", 40, width, -height, 1, 32, 0, len(bgra), 2835, 2835, 0, 0)
+    return header + info + bgra
+
+
+# ------------------------------------------------------------------------------------------------- OCR
+_OCR_SCRIPT = r"""
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Runtime.WindowsRuntime
+[Windows.Media.Ocr.OcrEngine, Windows.Foundation, ContentType = WindowsRuntime] | Out-Null
+[Windows.Storage.StorageFile, Windows.Storage, ContentType = WindowsRuntime] | Out-Null
+[Windows.Graphics.Imaging.BitmapDecoder, Windows.Graphics, ContentType = WindowsRuntime] | Out-Null
+$asTask = [System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
+  $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' } | Select-Object -First 1
+function Await($op, [Type]$t) { $task = $asTask.MakeGenericMethod($t).Invoke($null, @($op)); $task.Wait(-1) | Out-Null; $task.Result }
+$engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()
+if (-not $engine) { $engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage([Windows.Globalization.Language]::new('en-US')) }
+[Console]::Out.WriteLine('READY'); [Console]::Out.Flush()
+while ($true) {
+  $path = [Console]::In.ReadLine()
+  if ($path -eq $null -or $path -eq 'EXIT') { break }
+  try {
+    $file = Await ([Windows.Storage.StorageFile]::GetFileFromPathAsync($path)) ([Windows.Storage.StorageFile])
+    $stream = Await ($file.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream])
+    $decoder = Await ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) ([Windows.Graphics.Imaging.BitmapDecoder])
+    $bitmap = Await ($decoder.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
+    $result = Await ($engine.RecognizeAsync($bitmap)) ([Windows.Media.Ocr.OcrResult])
+    $text = ($result.Lines | ForEach-Object { $_.Text }) -join "`n"
+    $stream.Dispose(); $bitmap.Dispose()
+    # base64: PowerShell 5.1's ConvertTo-Json leaves some control characters unescaped
+    $b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]$text))
+    [Console]::Out.WriteLine((ConvertTo-Json -Compress @{ ok = $true; text = $b64 }))
+  } catch {
+    [Console]::Out.WriteLine((ConvertTo-Json -Compress @{ ok = $false; error = $_.Exception.Message }))
+  }
+  [Console]::Out.Flush()
+}
+"""
+
+
+class Ocr:
+    """A resident PowerShell process running Windows OCR: starting PowerShell and loading WinRT costs about
+    a second, so it's done once and reused."""
+
+    def __init__(self):
+        self.proc: subprocess.Popen | None = None
+        self.lock = threading.Lock()
+
+    def _start(self):
+        script = DATA_DIR / "tmp" / "ocr.ps1"
+        script.parent.mkdir(parents=True, exist_ok=True)
+        script.write_text(_OCR_SCRIPT, encoding="utf-8")
+        self.proc = subprocess.Popen(
+            ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(script)],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding="utf-8",
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        if self.proc.stdout.readline().strip() != "READY":
+            self.close()
+            raise ScreenError("Windows OCR didn't start")
+
+    def read(self, image: Path, timeout: float = 15) -> list[str]:
+        with self.lock:
+            if self.proc is None or self.proc.poll() is not None:
+                self._start()
+            self.proc.stdin.write(str(image) + "\n")
+            self.proc.stdin.flush()
+            out: list[str] = []
+            t = threading.Thread(target=lambda: out.append(self.proc.stdout.readline()), daemon=True)
+            t.start()
+            t.join(timeout)
+            if not out:
+                self.close()
+                raise ScreenError("Windows OCR took too long")
+        try:
+            res = json.loads(out[0])
+        except ValueError as e:
+            raise ScreenError("Windows OCR gave an unreadable answer") from e
+        if not res.get("ok"):
+            raise ScreenError(f"Windows OCR failed: {res.get('error')}")
+        return base64.b64decode(res.get("text") or "").decode("utf-8", "replace").split("\n")
+
+    def close(self):
+        if self.proc:
+            try:
+                self.proc.stdin.write("EXIT\n")
+                self.proc.stdin.flush()
+                self.proc.wait(2)
+            except Exception:
+                self.proc.kill()
+            self.proc = None
+
+
+_ocr = Ocr()
+
+
+def read_screen(limit: int = 3000) -> dict:
+    """Text of the window the owner is working in: {"app", "title", "text", "ms"}. Raises ScreenError."""
+    t0 = time.perf_counter()
+    w = target_window()
+    if w.app.lower() in PRIVATE_APPS:
+        raise ScreenError(f"{w.app} is a password or security window, so I won't read it")
+    width, height, bgra = capture(w)
+    tmp = DATA_DIR / "tmp" / f"screen-{os.getpid()}-{int(time.time() * 1000)}.bmp"
+    tmp.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        tmp.write_bytes(_bmp(width, height, bgra))
+        lines = _ocr.read(tmp)
+    finally:
+        tmp.unlink(missing_ok=True)
+    text = "\n".join(l.strip() for l in lines if l.strip())
+    if len(text) > limit:
+        text = text[:limit] + "\n[…the rest of the window was cut off]"
+    return {"app": w.app, "title": w.title, "text": text, "ms": round((time.perf_counter() - t0) * 1000)}
