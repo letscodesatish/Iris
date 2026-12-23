@@ -65,6 +65,8 @@ class Core:
                     yield "Let me check. "           # spoken only; the chat shows the real answer
                 elif d.get("status") == "looking":
                     yield "Let me look. "
+                elif d.get("status") == "working":
+                    yield "On it. "               # a desktop task has started; the outcome follows
                 elif d.get("done"):
                     done.update(d)
 
@@ -252,6 +254,12 @@ class VoiceLoop:
         print(f"[stop over playback] spotted {hit}", flush=True)
         log_metric(kind="stop_word", keyword=hit, by="spotter")
 
+    def _tell_core_stop(self):
+        try:
+            self.core.command("stop")
+        except Exception:                         # core restarting: nothing to cancel then
+            pass
+
     def _stop_word_check(self, chunk):
         """Listen for "stop" while Iris is talking: every STOP_EVERY_S transcribe the last STOP_WINDOW_S of
         mic audio (in the background, one at a time) and interrupt on a stop word Iris didn't just say."""
@@ -282,6 +290,8 @@ class VoiceLoop:
     def interrupt_speech(self):
         self.cancel.set()
         self.tts.interrupt()
+        # also stop a desktop task Iris may be doing (the core treats a plain "stop" as stop-talking/stop-task)
+        threading.Thread(target=self._tell_core_stop, daemon=True).start()
         self.follow_until = time.time() + FOLLOW_UP_S   # "stop… now tell me X" needs no wake word
 
     def _handle(self, seg: np.ndarray, end_of_turn: float):
