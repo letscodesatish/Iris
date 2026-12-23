@@ -31,6 +31,8 @@ The brief's i3-10105F / RTX 5060 Ti 16 GB desktop is **not** this machine. Every
 | Barge-in / echo handling | Implemented, not measured | no echo cancellation |
 | Voice state on the orb (listening/thinking/speaking) | Implemented; heartbeat bug fixed (voice always read "not running" after 15 s) | `overlay/orb.js`, `VoiceHeartbeatTests` |
 | Web answers: search, news, weather, sources in chat, "Let me check." in voice | Functionally verified live | `tests/test_web.py` (17 offline tests); live: IPL winner, UK PM (2026 sources), Delhi/Mumbai/Bengaluru weather, ISRO headlines, follow-ups "how old is he" / "and in Mumbai?"; voice first words 2–4 s after the question; `docs/evidence/iris-web-answer.png` |
+| Personal memory: learned facts, used in answers, list/correct/forget, secrets refused, owner-only reads | Functionally verified | `tests/test_profile_screen.py`; live model: 7 facts learned from 2 messages, "moved to Bengaluru" replaced Chennai, study plan used name + course + exam date, weather used the learned city |
+| Screen reading on request (window OCR) | Functionally verified on a test window | capture 15–40 ms + OCR 40–90 ms warm (about 0.55 s first time); voice answer about an error started in 2.3 s; untrusted source refused. **Not yet tried by the owner on real work** |
 | Gemini Live (primary tier) | Not started (needs owner API key + zero-cost check) | |
 | Gmail / Calendar / Drive / Sheets / YouTube / vidIQ / GitHub | Not started (needs owner OAuth) | |
 | Visible AI cursor, UI Automation, OCR | Not started | |

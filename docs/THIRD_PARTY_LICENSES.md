@@ -17,6 +17,7 @@
 | Wikipedia (search + intro extracts) | MediaWiki API | text CC BY-SA 4.0 | web answers fallback | descriptive User-Agent as Wikimedia asks |
 | Brave Search, DuckDuckGo (results pages) | web pages, no API key | site terms | web search | automated reading of results pages may not be allowed by their terms; personal low-volume use, see KNOWN_ISSUES |
 | Google News (RSS feed) | public RSS | Google terms | headlines | feed meant for readers; titles + links only |
+| Windows.Media.Ocr | built into Windows 11 (en-GB, en-US recognisers) | Windows component | screen reading | used through PowerShell, not redistributed |
 | Segoe UI / Nirmala UI | Windows system fonts | Microsoft, system use | UI text | not bundled |
 
 Assets: the iris core, the app/tray icon (`tools/make_icon.py` -> `overlay/assets/`) and all sounds are procedurally generated (original work).
