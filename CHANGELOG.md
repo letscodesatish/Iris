@@ -2,6 +2,17 @@
 
 All notable changes to Iris. Versions follow [semantic versioning](https://semver.org).
 
+## [1.4.0] - 2026-12-23
+### Added
+- Whole-page text through Windows UI Automation: the article (else the main section, else the document) of the
+  owner's window, including what's scrolled out of view, exact (no OCR errors), without menus, sidebars or
+  footers. Read-aloud and "summarise this article" use it; OCR of the visible window is the fallback.
+- "Read from here" / "this paragraph" reads only what's visible.
+- `READ_ALOUD_CHARS` default 20000 (was 6000).
+### Fixed
+- Read-aloud on a Chrome article read only one paragraph: only that much was on screen. It now reads the whole
+  article.
+
 ## [1.3.1] - 2026-12-23
 ### Fixed (found in real use)
 - Read-aloud gave a summary for "read the article on the screen", "read on behalf of me" and "don't give me
