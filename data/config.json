@@ -1,0 +1,27 @@
+{
+  "OWNER_TIMEZONE": "Asia/Kolkata",
+  "WORK_START": "15:00",
+  "PERSONAL_TIME": "13:00-15:00",
+  "WORK_PREPARATION_TIME": "14:50",
+  "FOCUS_REVIEW_TIME": "15:10",
+  "UPLOAD_CADENCE_DAYS": 3,
+  "ADDITIONAL_SPENDING_LIMIT_INR": 0,
+  "AUTONOMY_MODE": "Balanced",
+  "DISCIPLINE_MODE": "Gentle",
+  "RESOURCE_PROFILE": "Balanced",
+  "EXECUTION_PROFILE": "Interactive",
+  "PRESENCE_MODE": "Normal",
+  "SHUTDOWN_AFTER_OVERNIGHT": false,
+  "REDUCED_MOTION": false,
+  "LOCAL_MODEL": "qwen3:4b-instruct",
+  "OLLAMA_URL": "http://127.0.0.1:11434",
+  "SERVER_PORT": 47821,
+  "APP_ALLOWLIST": {
+    "notepad": "notepad.exe",
+    "calculator": "calc.exe",
+    "explorer": "explorer.exe",
+    "paint": "mspaint.exe",
+    "chrome": "chrome.exe",
+    "vscode": "code"
+  }
+}
