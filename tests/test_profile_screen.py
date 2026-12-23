@@ -115,6 +115,56 @@ class ProfileEngineTests(unittest.TestCase):
         e.close()
 
 
+class WholePageTests(unittest.TestCase):
+    """Read-aloud read only one paragraph of a Chrome article: only that much was visible. The page text now
+    comes through Windows accessibility (whole article, also what's scrolled out of view)."""
+    WIN = screen.Window(7, "How Rain Forms - Google Chrome", r"C:\Program Files\Google\Chrome\Application\chrome.exe", (0, 0, 1000, 650))
+
+    def test_tidy_page_makes_paragraphs_with_pauses(self):
+        raw = "How Rain Forms\r\nBy Test Writer\nRain begins high in the sky.\ufffc\n\nInside a cloud, droplets merge."
+        self.assertEqual(screen.tidy_page(raw, "article"),
+                         "How Rain Forms.\n\nBy Test Writer.\n\nRain begins high in the sky.\n\nInside a cloud, droplets merge.")
+        doc = "Home\nWorld\nSign in\nThe actual story starts here with a long sentence.\nPrivacy\nTerms"
+        self.assertEqual(screen.tidy_page(doc, "document"), "The actual story starts here with a long sentence.")
+
+    def test_long_text_is_cut_at_a_paragraph(self):
+        text = "\n\n".join(f"Paragraph {i} " + "word " * 30 for i in range(20))
+        cut = screen._cut(text, 1000)
+        self.assertTrue(cut.endswith("[…the rest of the window was cut off]"))
+        self.assertTrue(cut.split("\n[")[0].endswith("word "))
+
+    def test_whole_page_first_then_ocr_of_the_visible_window(self):
+        article = {"kind": "article", "text": "How Rain Forms\n" + "Rain begins high in the sky and falls. " * 10}
+        with mock.patch.object(screen, "target_window", return_value=self.WIN), \
+                mock.patch.object(screen._ocr, "page_text", return_value=article), \
+                mock.patch.object(screen, "capture") as cap:
+            r = screen.read_screen(20000, main_only=True, whole_page=True)
+        cap.assert_not_called()
+        self.assertEqual(r["source"], "page:article")
+        self.assertTrue(r["text"].startswith("How Rain Forms."))
+        lines = [{"t": "Some visible text that is long enough to count as body", "x": 10, "y": 100, "w": 900, "h": 30}]
+        with mock.patch.object(screen, "target_window", return_value=self.WIN), \
+                mock.patch.object(screen._ocr, "page_text", return_value={"kind": "none", "text": ""}), \
+                mock.patch.object(screen, "capture", return_value=(10, 10, b"\x01" * 400)), \
+                mock.patch.object(screen._ocr, "read", return_value=lines):
+            r = screen.read_screen(20000, main_only=True, whole_page=True)
+        self.assertEqual(r["source"], "visible")
+
+    def test_terminals_and_editors_read_what_is_visible(self):
+        term = screen.Window(8, "PowerShell", r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe", (0, 0, 900, 600))
+        with mock.patch.object(screen, "target_window", return_value=term), \
+                mock.patch.object(screen._ocr, "page_text") as pt, \
+                mock.patch.object(screen, "capture", return_value=(10, 10, b"\x01" * 400)), \
+                mock.patch.object(screen._ocr, "read", return_value=[]):
+            screen.read_screen(5000, whole_page=True)
+        pt.assert_not_called()
+
+    def test_read_from_here_means_the_visible_part(self):
+        self.assertTrue(research.is_read_aloud("read from here"))
+        self.assertTrue(research.visible_only("read from here"))
+        self.assertFalse(research.visible_only("read this article"))
+
+
 class OwnerLogTests(unittest.TestCase):
     """Phrasings and failures seen in real use (2026-12-23), with made-up personal details."""
 
@@ -241,7 +291,7 @@ class ReadAloudTests(unittest.TestCase):
         said, status = [], []
         with mock.patch.object(screen, "read_screen", return_value=seen) as rs:
             r = e.handle("read this to me", source="owner.voice", on_delta=said.append, on_status=status.append)
-        self.assertEqual(rs.call_args.kwargs, {"main_only": True})
+        self.assertEqual(rs.call_args.kwargs, {"main_only": True, "whole_page": True})
         self.assertEqual(e.model.seen, [])                           # never through the model: nothing reworded
         self.assertEqual(said, ["How Rain Forms.\n\n", "Rain begins high in the sky.\n\n"])
         self.assertEqual(status, ["reading"])
