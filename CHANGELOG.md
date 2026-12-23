@@ -2,6 +2,18 @@
 
 All notable changes to Iris. Versions follow [semantic versioning](https://semver.org).
 
+## [0.3.0] - 2026-12-23
+### Added
+- Always-on voice listener (`iris_voice`): Silero VAD, NVIDIA Parakeet TDT 0.6B v2 speech recognition
+  (English) with beam search and a hotword boost for “Iris”, optional Whisper-small for Hindi.
+- Wake word “Iris” / “Hey Iris” with measured mis-hearings accepted only at the start of a sentence; 10 s follow-up window.
+- Push-to-talk command channel (chime, then one sentence without the wake word).
+- Streaming speech: answers are spoken sentence by sentence while the model is still writing;
+  markdown, emoji and URLs are stripped before speaking.
+- Barge-in (interrupt Iris by talking), echo guard, microphone-stall watchdog, latency metrics.
+- `tools/setup_voice.py` model downloader and `requirements-voice.txt`.
+- Voice tests and synthetic test clips; Piper voice auditions.
+
 ## [0.2.0] - 2026-12-23
 ### Added
 - Intent routing: instant regex commands (English, Hindi, Hinglish) and a local-model path.
