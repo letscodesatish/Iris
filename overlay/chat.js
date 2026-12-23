@@ -67,7 +67,7 @@ function finish(m, reply) {
   if (reply.latency_ms) bits.push(`${(reply.latency_ms / 1000).toFixed(1)} s`);
   if (reply.route === 'fast' || reply.route === 'control') bits.push('command');
   if (reply.web) bits.push(reply.web_error ? 'web search failed' : '🌐 searched the web');
-  if (reply.screen) bits.push(`👁 read ${reply.screen.app.replace(/\.exe$/i, '')}`);
+  if (reply.screen) bits.push(`${reply.read_aloud ? '🔊 read aloud from' : '👁 read'} ${reply.screen.app.replace(/\.exe$/i, '')}`);
   m.meta = bits.join(' · ');
   m._bubble.className = 'bubble' + (m.error ? ' error' : '');
   m._bubble.innerHTML = md(m.text);
@@ -81,6 +81,11 @@ function finish(m, reply) {
   const oldSrc = m._col.querySelector('.sources'); if (oldSrc) oldSrc.remove();
   m.sources = (reply.sources || []).filter((s) => /^https?:\/\//.test(s.url || '')).slice(0, 6);
   if (m.sources.length) m._col.appendChild(sourceList(m.sources));
+  if (reply.read_aloud && reply.ok) {
+    const b = el('button', 'approve', '⏹ Stop reading');
+    b.onclick = () => { window.iris.hush(); if (window.speechSynthesis) speechSynthesis.cancel(); b.remove(); };
+    m._col.appendChild(b);
+  }
   if (reply.needs_approval) {
     const b = el('button', 'approve', 'Approve once');
     b.onclick = async () => { b.remove(); const r = await window.iris.approve(); add({ role: 'iris', text: r.text || '', error: !r.ok }); };
@@ -116,10 +121,20 @@ window.iris.on('chat:delta', ({ delta }) => {
   scroll();
 });
 window.iris.on('chat:status', ({ status }) => {
-  const label = { searching: 'Searching the web', looking: 'Reading your screen' }[status];
+  const label = { searching: 'Searching the web', looking: 'Reading your screen', reading: 'Reading your screen aloud' }[status];
   if (!current || current.text || !label) return;
   current._bubble.innerHTML = `<span class="searching">${label}</span> <span class="typing"><i></i><i></i><i></i></span>`;
   scroll();
+});
+// Fallback when Iris's voice isn't running (mic off): Windows' own voice reads it.
+window.iris.on('chat:speak', ({ text }) => {
+  if (!window.speechSynthesis) return;
+  speechSynthesis.cancel();
+  for (const para of String(text).split(/\n\n+/)) {
+    const u = new SpeechSynthesisUtterance(para);
+    u.lang = 'en-IN';
+    speechSynthesis.speak(u);
+  }
 });
 window.iris.on('chat:done', ({ reply }) => {
   if (!current) return;

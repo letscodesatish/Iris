@@ -277,11 +277,16 @@ ipcMain.handle('chat:ask', async (e, text) => {
   apiStream(String(text).slice(0, 2000), (delta) => e.sender.send('chat:delta', { id, delta }),
     (status) => e.sender.send('chat:status', { id, status })).then((r) => {
     chatBusy--; broadcast('busy', { on: chatBusy > 0 });
+    // "Read this to me" typed in the chat: Iris's own voice reads it (or Windows' voice if the mic is off).
+    if (r && r.ok && r.read_aloud && r.text) {
+      if (voice.running) voice.send('say ' + JSON.stringify({ text: r.text })); else e.sender.send('chat:speak', { text: r.text });
+    }
     e.sender.send('chat:done', { id, reply: r });
   });
   return id;
 });
 ipcMain.handle('chat:approve', () => api('POST', '/approve', {}));
+ipcMain.on('voice:hush', () => voice.send('hush'));
 ipcMain.handle('chat:reset', () => api('POST', '/reset', { channel: 'chat' }));
 ipcMain.handle('app:info', () => ({ mic: !!prefs.mic && fs.existsSync(VOICE_PY), capture: CAPTURE }));
 ipcMain.on('mic:toggle', () => setMic(!prefs.mic));
