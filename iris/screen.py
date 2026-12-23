@@ -242,10 +242,89 @@ function PageText([IntPtr]$hwnd, [int]$max) {
   $text = if ($pick) { $tp.RangeFromChild($pick).GetText($max) } else { $tp.DocumentRange.GetText($max) }
   return @{ kind = $kind; text = $text }
 }
+# ---- acting through accessibility: find a control by its name and use it (iris/hands.py) ----
+$CT = [System.Windows.Automation.ControlType]
+$clickable = New-Object System.Windows.Automation.OrCondition(@(
+  @($CT::Button, $CT::Hyperlink, $CT::MenuItem, $CT::ListItem, $CT::TabItem, $CT::CheckBox, $CT::RadioButton,
+    $CT::ComboBox, $CT::Edit, $CT::TreeItem, $CT::SplitButton, $CT::DataItem) | ForEach-Object {
+    New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, $_) }))
+function Act($req) {
+  if ($req.op -eq 'focus') {
+    $f = $AE::FocusedElement; if (-not $f) { return @{} }
+    $c = $f.Current
+    return @{ name = [string]$c.Name; type = [string]$c.LocalizedControlType; password = [bool]$c.IsPassword
+              cls = [string]$c.ClassName; pid = [int]$c.ProcessId } }
+  $root = $AE::FromHandle([IntPtr][long]$req.hwnd)
+  if ($req.op -eq 'list') {        # what can be clicked (names only), for diagnostics
+    $out = New-Object System.Collections.ArrayList
+    $docCond = New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, $CT::Document)
+    for ($i = 0; $i -lt 10; $i++) { $doc = $root.FindFirst($TS::Descendants, $docCond)
+      if (-not $doc -or $doc.FindFirst($TS::Descendants, $clickable)) { break }; Start-Sleep -Milliseconds 300 }
+    foreach ($e in $root.FindAll($TS::Descendants, $clickable)) {
+      try { $c = $e.Current } catch { continue }
+      if ($c.Name -and ($req.all -or -not $c.IsOffscreen)) { [void]$out.Add(@{ n = [string]$c.Name; t = [string]$c.LocalizedControlType; off = [bool]$c.IsOffscreen }) }
+      if ($out.Count -ge [Math]::Max(80, [int]$req.limit)) { break } }
+    return @{ items = $out; total = $out.Count } }
+  if ($req.op -ne 'click') { throw "unknown op $($req.op)" }
+  $q = ([string]$req.name).ToLower().Trim()
+  $words = @($q -split '\W+' | Where-Object { $_.Length -gt 1 })
+  $video = ($req.kind -eq 'video')
+  $found = New-Object System.Collections.ArrayList
+  # browsers build their accessibility tree only once someone asks: wake it and wait for the page
+  $docCond = New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, $CT::Document)
+  $doc = $null
+  for ($i = 0; $i -lt 10; $i++) {
+    $doc = $root.FindFirst($TS::Descendants, $docCond)
+    if (-not $doc) { if ($i -ge 2) { break } }                      # not a browser-like app
+    elseif ($doc.FindFirst($TS::Descendants, $clickable)) { break }   # the page's controls are there
+    Start-Sleep -Milliseconds 300 }
+  $all = $root.FindAll($TS::Descendants, $clickable)
+  foreach ($e in $all) {
+    try { $c = $e.Current } catch { continue }
+    if ((-not $video -and $c.IsOffscreen) -or -not $c.IsEnabled) { continue }
+    $name = ([string]$c.Name).ToLower().Trim()
+    if (-not $name) { continue }
+    # a video result: a link whose name carries its length ("3 minutes, 20 seconds"); channels/mixes don't
+    if ($video -and ($c.ControlType -ne $CT::Hyperlink -or $name -notmatch '\d+\s+(second|minute|hour)s?\b')) { continue }
+    $s = 0
+    if ($name -eq $q) { $s = 100 } elseif ($name.StartsWith($q)) { $s = 80 } elseif ($name.Contains($q)) { $s = 60 }
+    elseif ($words.Count) {
+      $hit = @($words | Where-Object { $name.Contains($_) }).Count
+      if ($hit -eq $words.Count) { $s = 40 } elseif ($video -and $hit -ge [Math]::Ceiling($words.Count / 2)) { $s = 20 + $hit }
+      elseif ($video) { $s = 1 } }      # any video, as a last resort (the best match wins below)
+    if ($s -gt 0) { [void]$found.Add(@{ e = $e; s = $s - [Math]::Min(15, $name.Length / 20) }) }
+  }
+  if ($found.Count -eq 0) { return @{ found = $false; candidates = 0 } }
+  # a video: the first good result in page order (YouTube's top result); otherwise the best-named control
+  $pick = if ($video) { ($found | Where-Object { $_.s -ge 20 } | Select-Object -First 1) } else { ($found | Sort-Object { -$_.s })[ [Math]::Max(0, [int]$req.nth - 1) ] }
+  if (-not $pick) { $pick = $found[0] }
+  $best = $pick.e; $c = $best.Current; $r = $c.BoundingRectangle
+  $out = @{ found = $true; name = [string]$c.Name; type = [string]$c.LocalizedControlType; candidates = $found.Count
+            rect = @([int]$r.X, [int]$r.Y, [int]$r.Width, [int]$r.Height) }
+  $p = $null
+  if ($best.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$p)) { $p.Invoke(); $out.how = 'invoke'; return $out }
+  if ($best.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern, [ref]$p)) { $p.Toggle(); $out.how = 'toggle'; return $out }
+  if ($best.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$p)) { $p.Select(); $out.how = 'select'; return $out }
+  if ($best.TryGetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern, [ref]$p)) { $p.Expand(); $out.how = 'expand'; return $out }
+  if ($c.ControlType -eq $CT::Edit) { $best.SetFocus(); $out.how = 'focus'; return $out }
+  $out.how = 'point'; return $out
+}
 [Console]::Out.WriteLine('READY'); [Console]::Out.Flush()
 while ($true) {
   $path = [Console]::In.ReadLine()
   if ($path -eq $null -or $path -eq 'EXIT') { break }
+  if ($path.StartsWith('ACT ')) {
+    try {
+      $req = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($path.Substring(4))) | ConvertFrom-Json
+      $json = ConvertTo-Json -Compress -Depth 4 (Act $req)
+      $b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]$json))
+      [Console]::Out.WriteLine((ConvertTo-Json -Compress @{ ok = $true; text = $b64 }))
+    } catch {
+      [Console]::Out.WriteLine((ConvertTo-Json -Compress @{ ok = $false; error = $_.Exception.Message }))
+    }
+    [Console]::Out.Flush()
+    continue
+  }
   if ($path.StartsWith('UIA ')) {
     try {
       $parts = $path.Split(' ')
@@ -313,6 +392,11 @@ class Ocr:
     def page_text(self, hwnd: int, max_chars: int, timeout: float = 12) -> dict:
         """{"kind": "article" | "main" | "document" | "none", "text": ...} through Windows accessibility."""
         return self._ask(f"UIA {int(hwnd)} {int(max_chars)}", timeout, "Reading the page")
+
+    def act(self, req: dict, timeout: float = 10) -> dict:
+        """Find / use a control through accessibility: {"op": "click", "hwnd": .., "name": ..} or {"op": "focus"}."""
+        b64 = base64.b64encode(json.dumps(req).encode("utf-8")).decode("ascii")
+        return self._ask(f"ACT {b64}", timeout, "Finding that on screen") or {}
 
     def _ask(self, line: str, timeout: float, what: str):
         with self.lock:
@@ -455,3 +539,8 @@ def read_screen(limit: int = 3000, main_only: bool = False, whole_page: bool = F
     text = main_text(lines, height) if main_only else "\n".join(l["t"].strip() for l in lines if l["t"].strip())
     return {"app": w.app, "title": w.title, "text": _cut(text, limit), "source": "visible",
             "ms": round((time.perf_counter() - t0) * 1000)}
+
+
+def ui_action(op: str, hwnd: int = 0, timeout: float = 10, **kw) -> dict:
+    """Shared entry for iris/hands.py: accessibility find/click/focus through the resident worker."""
+    return _ocr.act({"op": op, "hwnd": int(hwnd), **kw}, timeout)
