@@ -13,6 +13,8 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
 
+from . import plans
+
 
 @dataclass
 class Intent:
@@ -76,9 +78,26 @@ _RULES: list[tuple[re.Pattern, callable]] = [
 ]
 
 
+_CONTROL_RULES = 3          # stop / hush / resume come first: they must never be read as a desktop task
+_APPROVE = re.compile(r"^(?:yes[,.]?\s+)?(?:approve|approved|i approve|go ahead|yes,? do it|do it|haan karo|"
+                      r"haan kar do|kar do|allow it)[.!। ]*$", re.I)
+
+
 def parse(text: str) -> Intent:
     t = " ".join(text.strip().split())
-    for pattern, build in _RULES:
+    for pattern, build in _RULES[:_CONTROL_RULES]:
+        m = pattern.match(t)
+        if m:
+            return build(m)
+    if _APPROVE.match(t):
+        return Intent("control", "control.approve", {}, "Approve the waiting step")
+    # "open chrome and search X", "play X on youtube", "type hello", "volume up": a desktop task.
+    # A lone "open notepad" keeps the older verified-launch path (which falls back to the agent).
+    steps = plans.plan_rules(t)
+    single_open = steps and len(steps) == 1 and steps[0]["do"] == "open_app"
+    if not single_open and plans.looks_like_desktop_task(t):
+        return Intent("agent", "agent.run", {"request": t}, "Desktop task")
+    for pattern, build in _RULES[_CONTROL_RULES:]:
         m = pattern.match(t)
         if m:
             return build(m)
