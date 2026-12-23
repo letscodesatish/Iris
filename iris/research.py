@@ -82,19 +82,29 @@ _SCREEN = re.compile(
     r"\b(ye|yeh|isme|is) (kya|mein kya) (hai|likha)", re.I)
 
 
-_READ_ALOUD = re.compile(
-    r"\bread\b.{0,40}\b(aloud|out loud|out|to me|for me)\b|"
-    r"^(please |can you |could you )?read (this|it|that|the screen|my screen|the page|this page|the text|what's on (my|the) screen|"
-    r"(this|the) (email|mail|article|message|paragraph|text|document|doc|pdf|page|post|story|chapter|poem|letter|note|notice))"
-    r"( (please|for me))?[.!?]*$|"
-    r"\b(padh|padho|padhke|padhkar)\b|\bsunao\b|पढ़ो|पढ़ के|पढ़कर|सुनाओ", re.I)
-_ASKS_ABOUT = re.compile(r"\b(summar|explain|what|why|how|mean|translate|tell me about|check|fix|batao)\w*", re.I)
+_READ_VERB = re.compile(r"\b(read|reading|padh\w*|sunao)\b|पढ़|सुनाओ", re.I)
+_READ_WHAT = re.compile(
+    r"\b(this|it|that|screen|page|article|email|mail|message|text|document|doc|pdf|post|story|chapter|poem|letter|"
+    r"note|notice|paragraph|lines?|everything|all|aloud|out|loud|to me|for me|on behalf|behalf|rest|more|next|again|"
+    r"continue|ye|yeh|isko|ise|sunao|padho)\b|इसे|ये|यह|सुनाओ|पढ़ो", re.I)
+# "don't give me a summary", "line by line", "word by word": always the words themselves.
+# ("somebody" is how speech recognition heard "summary" in the owner's log.)
+_VERBATIM = re.compile(
+    r"\b(don'?t|do not|not|no|without|never|mat)\b.{0,30}\b(summar\w*|somebody|explain\w*|short\w*)\b|"
+    r"\b(line by line|word by word|word for word|exactly|as it is|verbatim|full text|whole thing|every word|"
+    r"on (my )?behalf)\b", re.I)
+_ASKS_ABOUT = re.compile(r"\b(summar\w*|explain\w*|what|why|how|mean\w*|translate\w*|tell me about|check|fix|batao)\b", re.I)
 
 
 def is_read_aloud(prompt: str) -> bool:
-    """The owner wants the screen read out word for word ("read this to me", "padh ke sunao"), not explained."""
+    """The owner wants the screen read out word for word ("read this to me", "read the article on the screen",
+    "padh ke sunao", "don't summarise, just read it"), not explained."""
     p = prompt.strip()
-    return bool(_READ_ALOUD.search(p)) and not _ASKS_ABOUT.search(re.sub(r"\bread (this|it) (out )?(to|for) me\b", "", p, flags=re.I))
+    if not _READ_VERB.search(p):
+        return False
+    if _VERBATIM.search(p):
+        return True
+    return bool(_READ_WHAT.search(p)) and not _ASKS_ABOUT.search(p)
 
 
 def is_screen_question(prompt: str) -> bool:
