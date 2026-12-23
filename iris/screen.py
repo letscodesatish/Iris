@@ -221,10 +221,17 @@ while ($true) {
     $decoder = Await ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) ([Windows.Graphics.Imaging.BitmapDecoder])
     $bitmap = Await ($decoder.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
     $result = Await ($engine.RecognizeAsync($bitmap)) ([Windows.Media.Ocr.OcrResult])
-    $text = ($result.Lines | ForEach-Object { $_.Text }) -join "`n"
+    # one entry per line: text + bounding box (from its words), so the main text can be told from menus
+    $lines = @($result.Lines | ForEach-Object {
+      $r = $_.Words | ForEach-Object { $_.BoundingRect }
+      $x = ($r | Measure-Object X -Minimum).Minimum; $y = ($r | Measure-Object Y -Minimum).Minimum
+      $x2 = ($r | ForEach-Object { $_.X + $_.Width } | Measure-Object -Maximum).Maximum
+      $y2 = ($r | ForEach-Object { $_.Y + $_.Height } | Measure-Object -Maximum).Maximum
+      @{ t = $_.Text; x = [int]$x; y = [int]$y; w = [int]($x2 - $x); h = [int]($y2 - $y) } })
     $stream.Dispose(); $bitmap.Dispose()
     # base64: PowerShell 5.1's ConvertTo-Json leaves some control characters unescaped
-    $b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]$text))
+    $json = if ($lines.Count -eq 0) { '[]' } else { ConvertTo-Json -Compress -InputObject $lines }
+    $b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]$json))
     [Console]::Out.WriteLine((ConvertTo-Json -Compress @{ ok = $true; text = $b64 }))
   } catch {
     [Console]::Out.WriteLine((ConvertTo-Json -Compress @{ ok = $false; error = $_.Exception.Message }))
@@ -254,7 +261,8 @@ class Ocr:
             self.close()
             raise ScreenError("Windows OCR didn't start")
 
-    def read(self, image: Path, timeout: float = 15) -> list[str]:
+    def read(self, image: Path, timeout: float = 15) -> list[dict]:
+        """OCR lines: [{"t": text, "x", "y", "w", "h"}] in image pixels, top to bottom."""
         with self.lock:
             if self.proc is None or self.proc.poll() is not None:
                 self._start()
@@ -273,7 +281,8 @@ class Ocr:
             raise ScreenError("Windows OCR gave an unreadable answer") from e
         if not res.get("ok"):
             raise ScreenError(f"Windows OCR failed: {res.get('error')}")
-        return base64.b64decode(res.get("text") or "").decode("utf-8", "replace").split("\n")
+        lines = json.loads(base64.b64decode(res.get("text") or "W10=").decode("utf-8", "replace"))
+        return [lines] if isinstance(lines, dict) else lines
 
     def close(self):
         if self.proc:
@@ -289,8 +298,58 @@ class Ocr:
 _ocr = Ocr()
 
 
-def read_screen(limit: int = 3000) -> dict:
-    """Text of the window the owner is working in: {"app", "title", "text", "ms"}. Raises ScreenError."""
+def main_text(lines: list[dict], height: int = 0) -> str:
+    """The body of a window as readable paragraphs: drops menus, tabs, toolbars, sidebars and status bars and
+    re-joins lines that wrap. Works from where the lines are: body text is long lines in one column; whatever is
+    far outside that column, or above/below it, is window furniture."""
+    lines = [l for l in lines if l.get("t", "").strip()]
+    if height:   # short lines in the top/bottom edge bands are title bars, tabs, toolbars and status bars
+        lines = [l for l in lines if len(l["t"].split()) >= 8
+                 or (l["y"] > height * 0.06 and l["y"] + l["h"] < height * 0.95)]
+    if not lines:
+        return ""
+    body = [l for l in lines if len(l["t"].split()) >= 4 or len(l["t"]) >= 28]
+    if not body:
+        return "\n".join(l["t"] for l in lines)
+    hs = sorted(l["h"] for l in body)
+    h = max(1, hs[len(hs) // 2])
+    # the column: the left edge shared by the most body text (bins a few characters wide)
+    bins: dict[int, int] = {}
+    for l in body:
+        bins[l["x"] // (h * 3)] = bins.get(l["x"] // (h * 3), 0) + len(l["t"])
+    col = max(bins, key=bins.get)
+    lefts = sorted(l["x"] for l in body if abs(l["x"] // (h * 3) - col) <= 1)
+    col_left = lefts[len(lefts) // 2]
+    in_col = [l for l in body if abs(l["x"] - col_left) <= h * 1.2]
+    left = min(l["x"] for l in in_col) - h * 3
+    right = max(l["x"] + l["w"] for l in in_col) + h
+    top = min(l["y"] for l in in_col) - h * 4          # room for a heading just above the first paragraph
+    bottom = max(l["y"] + l["h"] for l in in_col) + h * 2
+    kept = sorted((l for l in lines if left <= l["x"] and l["x"] + l["w"] <= right + h * 2
+                   and top <= l["y"] and l["y"] + l["h"] <= bottom), key=lambda l: (l["y"], l["x"]))
+    right_edge = max(l["x"] + l["w"] for l in kept) - left
+    paras: list[str] = []
+    prev = None
+    for l in kept:
+        t = l["t"].strip()
+        new_para = prev is None or l["y"] - (prev["y"] + prev["h"]) > h * 0.9 or l["h"] > h * 1.4 or prev["h"] > h * 1.4
+        if new_para:
+            if paras and paras[-1][-1:] not in ".!?:;\"')":
+                paras[-1] += "."            # a heading or list item: a full stop makes the voice pause
+            paras.append(t)
+        elif paras[-1].endswith("-") and t[:1].islower():
+            paras[-1] = paras[-1][:-1] + t  # word split across lines
+        elif prev["x"] + prev["w"] - left < right_edge * 0.7:
+            paras[-1] += "\n" + t          # the line ended early on purpose (code, poetry, a list): keep the break
+        else:
+            paras[-1] += " " + t            # wrapped line: same sentence continues
+        prev = l
+    return "\n\n".join(paras)
+
+
+def read_screen(limit: int = 3000, main_only: bool = False) -> dict:
+    """Text of the window the owner is working in: {"app", "title", "text", "ms"}. Raises ScreenError.
+    main_only: just the body text (for reading aloud), without menus, tabs, sidebars and status bars."""
     t0 = time.perf_counter()
     w = target_window()
     if w.app.lower() in PRIVATE_APPS:
@@ -303,7 +362,7 @@ def read_screen(limit: int = 3000) -> dict:
         lines = _ocr.read(tmp)
     finally:
         tmp.unlink(missing_ok=True)
-    text = "\n".join(l.strip() for l in lines if l.strip())
+    text = main_text(lines, height) if main_only else "\n".join(l["t"].strip() for l in lines if l["t"].strip())
     if len(text) > limit:
         text = text[:limit] + "\n[…the rest of the window was cut off]"
     return {"app": w.app, "title": w.title, "text": text, "ms": round((time.perf_counter() - t0) * 1000)}
