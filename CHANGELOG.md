@@ -2,6 +2,21 @@
 
 All notable changes to Iris. Versions follow [semantic versioning](https://semver.org).
 
+## [0.4.0] - 2026-12-23
+### Added
+- Floating orb: 150 px transparent, always-on-top, draggable window with a procedural “living iris”; never takes
+  focus, so it never blocks other apps. Its look follows real state (mic live, thinking, speaking, stopped).
+- Chat window: streaming answers, safe markdown and code rendering, voice-turn transcript, approval buttons,
+  history kept locally.
+- Tray menu and hotkeys: chat (Ctrl+Alt+Space), push-to-talk (Ctrl+Alt+I), mic (Ctrl+Alt+M), hide orb
+  (Ctrl+Alt+H), emergency stop (Ctrl+Alt+Backspace).
+- Start with Windows (toggle in the tray); one instance at a time.
+- Supervision: the app starts the core and the voice listener and restarts them with back-off if they stop.
+- Procedural app icon generator (`tools/make_icon.py`) and multi-size `.ico`.
+- `launch.ps1` one-command start.
+### Fixed
+- The orb no longer grows while dragged at fractional display scaling (fixed-size `setBounds`).
+
 ## [0.3.0] - 2026-12-23
 ### Added
 - Always-on voice listener (`iris_voice`): Silero VAD, NVIDIA Parakeet TDT 0.6B v2 speech recognition
