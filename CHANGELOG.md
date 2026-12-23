@@ -2,6 +2,13 @@
 
 All notable changes to Iris. Versions follow [semantic versioning](https://semver.org).
 
+## [1.0.0] - 2026-12-23
+### Added
+- Documentation: architecture overview, design decision log, voice setup and measurements, status table,
+  known issues, third-party licences.
+- Screenshots of the orb, the chat window and the orb over a real desktop.
+- Full README with install, usage, configuration and version history.
+
 ## [0.4.0] - 2026-12-23
 ### Added
 - Floating orb: 150 px transparent, always-on-top, draggable window with a procedural “living iris”; never takes
