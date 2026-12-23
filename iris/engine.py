@@ -200,6 +200,8 @@ class Engine:
             return self._reply(corr, "Please don't tell me passwords, PINs, OTPs or card, bank, Aadhaar or PAN "
                                "numbers: I won't keep them. A password manager is the safe place for those.",
                                intent, ok=True, extra={"secret_refused": True})
+        if research.is_read_aloud(prompt):
+            return self._read_aloud(intent, corr, source, channel, prompt, say, on_status)
         if research.is_screen_question(prompt):
             return self._screen_answer(intent, corr, source, channel, prompt, system, now, history, user,
                                        max_tokens, say, on_status)
@@ -317,6 +319,36 @@ class Engine:
         self.last_model_latency_ms = latency
         return self._reply(corr, text, intent, ok=True, level=2,
                            extra={"latency_ms": latency, "provider": "ollama:" + self.model.model, "cost_inr": 0,
+                                  "screen": {"app": seen["app"], "title": seen["title"][:120], "read_ms": seen["ms"]}})
+
+    def _read_aloud(self, intent, corr, source, channel, prompt, say, on_status):
+        """Read the main text of the owner's window out word for word: straight from OCR to the voice, never
+        through the model, so nothing is reworded or left out."""
+        decision = self.guardian.decide("screen.read", {}, source=source, correlation_id=corr)
+        if not decision.allowed:
+            return self._reply(corr, "I can only read the screen when you ask me to.", intent, ok=False)
+        if on_status:
+            on_status("reading")
+        self.emit("reading", correlation_id=corr)
+        try:
+            seen = screen.read_screen(self.cfg.READ_ALOUD_CHARS, main_only=True)
+        except screen.ScreenError as e:
+            return self._reply(corr, f"I couldn't read your screen: {e}.", intent, ok=False, extra={"screen_error": str(e)})
+        text = seen["text"].replace("[…the rest of the window was cut off]", "That's as much as I can read at once. "
+                                    "Scroll down and ask me again for the rest.").strip()
+        if not text:
+            return self._reply(corr, f"I couldn't find any text to read in {seen['title']}.", intent, ok=False)
+        try:
+            for para in text.split("\n\n"):
+                say(para + "\n\n")           # the voice speaks each sentence as it arrives; "Iris, stop" ends it
+        except Exception:
+            pass                               # listener gone (interrupted): stop sending
+        # Only a marker goes into the conversation: the text itself isn't kept.
+        self.history[channel].append({"role": "user", "content": prompt})
+        self.history[channel].append({"role": "assistant", "content": f"(I read out the text of the window \"{seen['title'][:80]}\".)"})
+        self.last_web[channel] = None
+        return self._reply(corr, text, intent, ok=True, level=2,
+                           extra={"read_aloud": True, "cost_inr": 0,
                                   "screen": {"app": seen["app"], "title": seen["title"][:120], "read_ms": seen["ms"]}})
 
     def _forced_lookup(self, prompt: str, history: list[dict], channel: str = "chat"):
