@@ -48,7 +48,8 @@ def make_handler(engine: Engine, token: str):
                 pass   # client gave up waiting (e.g. a 2 s status poll); nothing to do
 
         def _stream(self, text: str, source: str) -> None:
-            """NDJSON: {"delta": "..."} lines while the answer is generated, then {"done": true, ...reply}.
+            """NDJSON: {"delta": "..."} lines while the answer is generated ({"status": "searching"} while it looks
+            something up online), then {"done": true, ...reply}.
             If the client disconnects (e.g. the owner interrupted), generation is cancelled."""
             self.send_response(200)
             self.send_header("Content-Type", "application/x-ndjson")
@@ -60,7 +61,8 @@ def make_handler(engine: Engine, token: str):
                 self.wfile.write((json.dumps(obj, default=str) + "\n").encode())
                 self.wfile.flush()
 
-            r = engine.handle(text, source=source, on_delta=lambda d: line({"delta": d}))
+            r = engine.handle(text, source=source, on_delta=lambda d: line({"delta": d}),
+                              on_status=lambda s: line({"status": s}))
             try:
                 line({"done": True, **{k: v for k, v in r.items() if k != "evidence"}})
             except OSError:
