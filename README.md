@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img alt="version" src="https://img.shields.io/badge/version-1.0.1-a78bfa">
+  <img alt="version" src="https://img.shields.io/badge/version-1.1.0-a78bfa">
   <img alt="platform" src="https://img.shields.io/badge/platform-Windows%2011-7aa2ff">
   <img alt="cost" src="https://img.shields.io/badge/running%20cost-%E2%82%B90-5eead4">
   <img alt="python" src="https://img.shields.io/badge/python-3.10%20%7C%203.11%2B-informational">
@@ -25,6 +25,11 @@
   without saying “Iris” again. Press **Ctrl+Alt+I** to talk without the wake word.
 - **Answers questions with a local AI model.** Uses [Ollama](https://ollama.com) with `qwen3:4b-instruct` on your GPU.
   Answers stream sentence by sentence, it remembers the conversation, and it knows today's date and time.
+- **Answers from the internet.** Questions about anything current (news, weather, prices, scores, who holds a
+  job now, the latest version of something) are looked up online first, and the answer is built from what it
+  finds. Iris says “Let me check.” while it searches; the chat window lists the sources. Free sources only, no
+  account or API key: Brave Search, DuckDuckGo and Wikipedia for search, Google News for headlines, Open-Meteo for
+  weather. Timeless questions (“what is RAM?”) are still answered instantly from the local model.
 - **A small floating orb.** A 150 px animated iris that you can drag anywhere. It never takes focus or blocks
   other apps. The eye shows what Iris is doing: a violet ring means the microphone is live, a travelling light means it is thinking,
   a pulsing pupil means it is speaking.
@@ -33,12 +38,15 @@
 - **Safe by design.** Iris launches only apps on an allow-list and checks that they really opened. Risky actions need your
   on-screen approval for those exact parameters. Spending is capped at ₹0. There is an emergency stop (**Ctrl+Alt+Backspace**),
   and every action is written to an audit log.
-- **Private.** Speech recognition, voice and AI all run locally. Nothing is sent to the cloud.
+- **Private by default.** Speech recognition, voice and the AI model all run locally. Only the search words of
+  questions that need the internet leave the laptop (to the search sites above), and `WEB_ACCESS` turns that off.
 
 <p align="center">
   <img src="docs/evidence/iris-orb.png" width="120" alt="The Iris orb">
   &nbsp;&nbsp;
   <img src="docs/evidence/iris-chat.png" width="300" alt="The Iris chat window">
+  &nbsp;&nbsp;
+  <img src="docs/evidence/iris-web-answer.png" width="300" alt="A web answer with its sources">
 </p>
 
 ## Requirements
@@ -100,6 +108,7 @@ Command line: `python -m iris cmd "open notepad"`, `python -m iris brief`, `pyth
    ▼                                                                   ▼
  speakers                    iris core (Python, stdlib, 127.0.0.1 + token)
                                cortex   fast intents  /  Ollama local model (streaming)
+                               research when to search; web: Brave/DDG/Wikipedia, News, Open-Meteo
                                guardian permissions, exact-parameter approvals, ₹0 cap, emergency stop
                                memory   SQLite: facts, corrections, history, audit log
                                control  allow-listed app launch + window verification
@@ -120,6 +129,8 @@ known issues: [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
 | `LOCAL_MODEL` | `qwen3:4b-instruct` | Ollama model used for answers |
 | `STT_ENGINE` | `parakeet` | `parakeet` = accurate English; `whisper` = multilingual incl. Hindi (run `tools\setup_voice.py --whisper`) |
 | `VOICE_REPLY_WORDS` | `60` | target length of spoken answers (the chat has no limit) |
+| `WEB_ACCESS` | `true` | look things up online for current questions; `false` = answer only from the local model |
+| `HOME_CITY` | `""` | city used for “what's the weather?” when you don't name one (otherwise Iris asks) |
 | `PRESENCE_MODE` | `Normal` | `Quiet` / `Do Not Disturb` / `Meeting` / `Recording` silence spoken replies |
 | `APP_ALLOWLIST` | notepad, calculator, … | the only apps Iris may launch |
 | `ADDITIONAL_SPENDING_LIMIT_INR` | `0` | hard spend cap; actions above it are refused even with approval |
@@ -135,6 +146,7 @@ python -m unittest discover -s tests                         # core (stdlib only
 
 | Version | What it adds |
 |---|---|
+| **1.1.0** | Answers from the internet: search (Brave → DuckDuckGo → Wikipedia), news headlines, weather; rules + the model + a doubt check decide when to search; follow-ups re-search; sources in the chat; “Let me check.” in voice. |
 | **1.0.1** | Iris starts Ollama itself if it is not running and keeps the model loaded; clearer message when the model is down. |
 | **1.0.0** | Documentation set (architecture, decisions, voice measurements, status, known issues, licences) and screenshots. |
 | **0.4.0** | Desktop app: floating draggable orb, chat window with streaming answers, tray menu, hotkeys, start with Windows, supervision that restarts the core and voice if they stop, procedural app icon. |
@@ -146,7 +158,6 @@ Details for every release: [CHANGELOG.md](CHANGELOG.md).
 
 ## Roadmap
 
-- Web search so Iris can answer about news, prices and weather
 - Computer control: acting inside apps with a visible AI cursor (UI Automation), with the same approval rules
 - Gmail / Calendar / YouTube connectors (read-only first, owner consent)
 - Better Hindi speech recognition alongside English
@@ -157,4 +168,7 @@ Details for every release: [CHANGELOG.md](CHANGELOG.md).
 [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) (Apache-2.0) · [NVIDIA Parakeet TDT 0.6B v2](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2) (CC-BY-4.0) ·
 [Silero VAD](https://github.com/snakers4/silero-vad) (MIT) · [Piper](https://github.com/rhasspy/piper) (GPL-3.0, used as a separate process) with voices
 *Cori* (CC BY 4.0) and *Priyamvada* (CC BY-NC-SA 4.0) · [Electron](https://www.electronjs.org) (MIT).
+Web answers use [Brave Search](https://search.brave.com), [DuckDuckGo](https://duckduckgo.com),
+[Wikipedia](https://www.wikipedia.org) (text CC BY-SA 4.0), [Google News](https://news.google.com) and
+weather data by [Open-Meteo.com](https://open-meteo.com) (CC BY 4.0).
 Full list: [docs/THIRD_PARTY_LICENSES.md](docs/THIRD_PARTY_LICENSES.md). The iris artwork, icon and sounds are procedurally generated originals.

@@ -2,6 +2,24 @@
 
 All notable changes to Iris. Versions follow [semantic versioning](https://semver.org).
 
+## [1.1.0] - 2026-12-23
+### Added
+- Answers from the internet (`iris/web.py`, `iris/research.py`), free sources with no account or key:
+  web search (Brave Search → DuckDuckGo → Wikipedia, a refusing site rests 10 min to 2 h), Google News
+  headlines, Open-Meteo weather (old Indian city names mapped, the owner's country preferred).
+- Deciding when to search: rules for time-sensitive questions, the model's own `web_search` / `get_weather` /
+  `get_news` tool calls, and a doubt check that replaces "as of my last update…" answers with a search.
+- Follow-ups to a web answer ("how old is he?", "and in Mumbai?") are rewritten with the conversation and looked
+  up again.
+- Voice says "Let me check." while it searches; the chat shows "Searching the web", a "searched the web" tag and
+  numbered, clickable sources.
+- Settings `WEB_ACCESS` (on/off) and `HOME_CITY`.
+- 17 offline tests for rules, parsers, address safety and the lookup flow.
+### Security
+- Web text is untrusted: it goes to the model inside a marked block with instructions to use it only as facts.
+  The model's tools are read-only lookups; fetching is limited to public addresses (localhost, LAN and non-http
+  addresses are refused, on every redirect too).
+
 ## [1.0.1] - 2026-12-23
 ### Fixed
 - "Ollama unreachable" after boot: Ollama's own Startup shortcut can start late or not at all, and Iris's
