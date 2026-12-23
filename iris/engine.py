@@ -1,0 +1,253 @@
+"""Engine: OBSERVE -> UNDERSTAND -> PLAN -> AUTHORIZE -> ACT -> VERIFY -> LEARN for one command."""
+from __future__ import annotations
+
+import json
+import threading
+import time
+from collections import deque
+from pathlib import Path
+
+from . import control
+from .config import Config, DATA_DIR, load_config, now_local
+from .cortex import Intent, LocalModel, parse, persona
+from .guardian import Guardian
+from .memory import Memory
+from .store import Store, new_id
+from .tasks import ACTIVE, Tasks
+
+
+class Engine:
+    def __init__(self, cfg: Config | None = None, db_path: Path | str | None = None):
+        self.cfg = cfg or load_config()
+        self.store = Store(db_path or DATA_DIR / "iris.db")
+        self.memory = Memory(self.store)
+        self.tasks = Tasks(self.store)
+        self.guardian = Guardian(self.store, self.cfg)
+        self.model = LocalModel(self.cfg.OLLAMA_URL, self.cfg.LOCAL_MODEL)
+        self.events: deque[dict] = deque(maxlen=200)   # recent UI events, bounded
+        self._seq = 0
+        self._lock = threading.Lock()
+        self.started_at = time.time()
+        self.last_model_latency_ms: int | None = None
+        # Short rolling conversation per channel, so follow-up questions ("and what about…") make sense.
+        self.history: dict[str, deque] = {"voice": deque(maxlen=12), "chat": deque(maxlen=16)}
+        # Recover: anything left RUNNING/VERIFYING by a crash is not silently re-run.
+        for t in self.tasks.list(("RUNNING", "VERIFYING")):
+            self.tasks.move(t["id"], "FAILED", "interrupted by restart", error="process restarted mid-task")
+
+    # ---- event feed for the overlay -------------------------------------------------------------
+    def emit(self, kind: str, **payload) -> None:
+        with self._lock:
+            self._seq += 1
+            self.events.append({"seq": self._seq, "kind": kind, "at": time.time(), **payload})
+
+    def events_since(self, seq: int) -> list[dict]:
+        with self._lock:
+            return [e for e in self.events if e["seq"] > seq]
+
+    # ---- main entry ------------------------------------------------------------------------------
+    def handle(self, text: str, *, source: str = "owner.text", on_delta=None) -> dict:
+        """on_delta(str) receives answer text as it is generated (deep route only); it may raise to cancel."""
+        corr = new_id("corr")
+        intent = parse(text)
+        intent.raw, intent.source = text, source
+        self.emit("command", text=text, route=intent.route, action=intent.action, correlation_id=corr)
+        if intent.action == "control.stop":
+            self.guardian.emergency_stop(source)
+            n = self.tasks.cancel_all_active("emergency stop")
+            self.emit("stopped", cancelled=n)
+            return self._reply(corr, "Stopped. All queued and running work is cancelled.", intent, ok=True,
+                               level=1, extra={"cancelled": n})
+        if intent.action == "control.resume":
+            try:
+                self.guardian.resume(source)
+            except PermissionError as e:
+                return self._reply(corr, str(e), intent, ok=False)
+            self.emit("resumed")
+            return self._reply(corr, "Resumed. Ready.", intent, ok=True, level=1)
+
+        decision = self.guardian.decide(intent.action, intent.args, source=source, correlation_id=corr)
+        if not decision.allowed:
+            msg = ("That needs your explicit approval first: " if decision.needs_approval else "Not allowed: ") \
+                  + decision.reason
+            if decision.needs_approval and source.startswith("owner."):
+                msg += ". Say or type 'approve' to allow exactly this once."
+                self._pending = (intent, corr)
+            return self._reply(corr, msg, intent, ok=False, extra={"needs_approval": decision.needs_approval})
+        return self._execute(intent, corr, source, on_delta)
+
+    def reset_conversation(self, channel: str) -> None:
+        if channel in self.history:
+            self.history[channel].clear()
+
+    def approve_pending(self, source: str = "owner.ui") -> dict:
+        pending = getattr(self, "_pending", None)
+        if not pending:
+            return {"ok": False, "text": "Nothing is waiting for approval."}
+        intent, corr = pending
+        self._pending = None
+        self.guardian.grant(intent.action, intent.args, granted_by=source, ttl_s=300)
+        d = self.guardian.decide(intent.action, intent.args, source=source, correlation_id=corr)
+        if not d.allowed:
+            return self._reply(corr, f"Still not allowed: {d.reason}", intent, ok=False)
+        return self._execute(intent, corr, source)
+
+    # ---- execution ---------------------------------------------------------------------------------
+    def _execute(self, intent: Intent, corr: str, source: str, on_delta=None) -> dict:
+        a, args = intent.action, intent.args
+        if a == "memory.read":
+            hits = self.memory.current(args["query"]) or self.memory.search(args["query"])
+            if not hits:
+                return self._reply(corr, f"I have nothing confirmed about {args['query']}.", intent, ok=True)
+            lines = [f"{h['subject']}: {h['content']}" + ("" if h["status"] == "confirmed" else f" ({h['status']})")
+                     for h in hits[:5]]
+            return self._reply(corr, "; ".join(lines), intent, ok=True, level=1,
+                               visual={"type": "facts", "title": args["query"], "items": lines})
+        if a == "memory.write":
+            rec = self.memory.remember(args["subject"], args["content"], source=source)
+            return self._reply(corr, f"Noted: {rec['subject']} is {rec['content']}.", intent, ok=True, level=1)
+        if a == "memory.correct":
+            rec = self.memory.correct(args["subject"], args["content"], source=source)
+            n = len((rec.get("supersedes") or "").split(",")) if rec.get("supersedes") else 0
+            return self._reply(corr, f"Corrected {rec['subject']} to {rec['content']}"
+                               + (f" (replaces {n} earlier record{'s' if n != 1 else ''})." if n else "."),
+                               intent, ok=True, level=1)
+        if a == "memory.delete":
+            n = self.memory.forget(args["subject"])
+            return self._reply(corr, f"Forgot {n} record(s) about {args['subject']}.", intent, ok=True)
+        if a == "task.create":
+            t = self.tasks.create(args["objective"], trigger=source, correlation_id=corr)
+            return self._reply(corr, f"Added task: {t['objective']}.", intent, ok=True, level=1)
+        if a == "briefing.show":
+            b = self.briefing()
+            return self._reply(corr, b["spoken"], intent, ok=True, level=2, visual={"type": "mission", **b})
+        if a == "app.launch":
+            return self._launch(intent, corr, source)
+        if a == "reason.local":
+            return self._reason(intent, corr, source, on_delta)
+        return self._reply(corr, f"No executor for {a}.", intent, ok=False)
+
+    def _launch(self, intent: Intent, corr: str, source: str) -> dict:
+        app = intent.args["app"]
+        task = self.tasks.create(intent.objective, trigger=source, action="app.launch", args=intent.args,
+                                 correlation_id=corr, priority=2)
+        self.tasks.move(task["id"], "PLANNED")
+        self.tasks.move(task["id"], "RUNNING")
+        self.emit("task", id=task["id"], state="RUNNING", objective=intent.objective)
+        try:
+            res = control.launch_app(app, self.cfg.APP_ALLOWLIST, cancelled=lambda: self.guardian.stopped)
+        except control.LaunchError as e:
+            self.tasks.move(task["id"], "FAILED", str(e), error=str(e))
+            self.store.audit(decision="EXECUTED", correlation_id=corr, operation="app.launch", target=app,
+                             result="FAILED", error=str(e))
+            return self._reply(corr, str(e) + ".", intent, ok=False, extra={"task_id": task["id"]})
+        self.tasks.move(task["id"], "VERIFYING")
+        if res.get("verified"):
+            self.tasks.move(task["id"], "SUCCEEDED", "window observed", result=res)
+            self.store.audit(decision="EXECUTED", correlation_id=corr, operation="app.launch", target=app,
+                             result="SUCCEEDED", evidence=res)
+            return self._reply(corr, f"{app.title()} is open.", intent, ok=True, level=2,
+                               extra={"task_id": task["id"], "evidence": res})
+        self.tasks.move(task["id"], "FAILED", res.get("reason", ""), error=res.get("reason"))
+        self.store.audit(decision="EXECUTED", correlation_id=corr, operation="app.launch", target=app,
+                         result="UNVERIFIED", evidence=res)
+        return self._reply(corr, f"I started {app}, but couldn't confirm its window ({res.get('reason')}).",
+                           intent, ok=False, extra={"task_id": task["id"], "evidence": res})
+
+    def _reason(self, intent: Intent, corr: str, source: str = "owner.text", on_delta=None) -> dict:
+        ok, why = self.model.available()
+        if not ok:
+            return self._reply(corr, f"My local reasoning model is unavailable ({why}). Fast commands still work.",
+                               intent, ok=False, extra={"degraded": True})
+        channel = "voice" if source == "owner.voice" else "chat"
+        self.emit("thinking", correlation_id=corr, provider="ollama:" + self.model.model)
+        prompt = intent.args["prompt"]
+        system = persona(channel, now_local(self.cfg).strftime("%A %d %B %Y, %I:%M %p"), self.cfg.VOICE_REPLY_WORDS)
+        facts = [h for h in self.memory.search(prompt.split()[-1] if prompt.split() else "", 5) if h["status"] == "confirmed"]
+        if facts:
+            system += "\n\nThings the user asked you to remember:\n" + "\n".join(f"- {h['subject']}: {h['content']}" for h in facts)
+        messages = [{"role": "system", "content": system}, *self.history[channel], {"role": "user", "content": prompt}]
+        max_tokens = 220 if channel == "voice" else 900
+        t0 = time.perf_counter()
+        parts: list[str] = []
+        try:
+            if on_delta:
+                for piece in self.model.stream(messages, max_tokens):
+                    parts.append(piece)
+                    on_delta(piece)            # raises if the listener went away -> generation stops
+            else:
+                parts.append(self.model.answer(messages, max_tokens)["text"])
+        except Exception as e:  # network / timeout / listener gone
+            if parts:
+                text = "".join(parts).strip()
+            else:
+                return self._reply(corr, f"The local model failed: {e}", intent, ok=False, extra={"degraded": True})
+        text = "".join(parts).strip() or "(no answer)"
+        latency = round((time.perf_counter() - t0) * 1000)
+        self.last_model_latency_ms = latency
+        self.history[channel].append({"role": "user", "content": prompt})
+        self.history[channel].append({"role": "assistant", "content": text})
+        return self._reply(corr, text, intent, ok=True, level=2,
+                           extra={"latency_ms": latency, "provider": "ollama:" + self.model.model, "cost_inr": 0})
+
+    def _reply(self, corr, text, intent: Intent, *, ok: bool, level: int = 1, visual=None, extra=None) -> dict:
+        out = {"ok": ok, "text": text, "route": intent.route, "action": intent.action,
+               "correlation_id": corr, "motion_level": level if ok else 1,
+               "input": getattr(intent, "raw", None), "source": getattr(intent, "source", None)}
+        if visual:
+            out["visual"] = visual
+        if extra:
+            out.update(extra)
+        self.emit("reply", **{k: v for k, v in out.items() if k != "evidence"})
+        return out
+
+    # ---- briefing ----------------------------------------------------------------------------------
+    def briefing(self) -> dict:
+        now = now_local(self.cfg)
+        hh = now.hour
+        greet = "Good morning" if hh < 12 else "Good afternoon" if hh < 17 else "Good evening"
+        p_start, p_end = self.cfg.PERSONAL_TIME.split("-")
+        hm = now.strftime("%H:%M")
+        in_personal = p_start <= hm < p_end
+        open_tasks = self.tasks.list(("QUEUED", "PLANNED", "WAITING_FOR_APPROVAL", "BLOCKED"))
+        ok, why = self.model.available()
+        services = {
+            "core": "ready",
+            "memory": "ready",
+            "local_model": (f"installed, last answer {self.last_model_latency_ms / 1000:.0f} s"
+                            if ok and self.last_model_latency_ms else
+                            "installed, speed unmeasured" if ok else f"unavailable: {why}"),
+            "voice": self.voice_status(),
+            "gmail/calendar/youtube": "not connected",
+        }
+        priorities = [t["objective"] for t in open_tasks[:3]]
+        spoken = f"{greet}. It's {now.strftime('%I:%M %p').lstrip('0')}. "
+        if in_personal:
+            spoken += "This is your personal time, so I'll keep it short. "
+        if priorities:
+            spoken += f"You have {len(open_tasks)} open task{'s' if len(open_tasks) != 1 else ''}. First: {priorities[0]}."
+        else:
+            spoken += "No open tasks are recorded. Mail and calendar aren't connected yet, so I can't see outside commitments."
+        return {"greeting": greet, "time": now.isoformat(timespec="minutes"), "date": now.strftime("%A, %d %B"),
+                "priorities": priorities, "open_task_count": len(open_tasks), "services": services,
+                "personal_time": in_personal, "spoken": spoken}
+
+    def voice_heartbeat(self, state: str, **info) -> None:
+        prev = getattr(self, "_voice", {}).get("state")
+        # merge order matters: fresh state and timestamp must win over the previous record
+        self._voice = {**getattr(self, "_voice", {}), **info, "state": state, "at": time.time()}
+        if state != prev or "heard" in info:
+            self.emit("voice", state=state, **{k: v for k, v in info.items() if k == "heard"})
+
+    def voice_status(self) -> str:
+        v = getattr(self, "_voice", None)
+        if not v or time.time() - v["at"] > 15:
+            return "not running"
+        return f"{v['state']} ({v.get('tier', 'local')}: {v.get('stt', '?')} + {v.get('tts', '?')})"
+
+    def state(self) -> dict:
+        return {"stopped": self.guardian.stopped, "presence": self.cfg.PRESENCE_MODE,
+                "autonomy": self.cfg.AUTONOMY_MODE, "reduced_motion": self.cfg.REDUCED_MOTION,
+                "active_tasks": len(self.tasks.list(ACTIVE)), "uptime_s": round(time.time() - self.started_at),
+                "pending_approval": bool(getattr(self, "_pending", None)),
+                "voice": self.voice_status().split(" (")[0]}
