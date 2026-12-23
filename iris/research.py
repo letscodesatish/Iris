@@ -86,7 +86,7 @@ _READ_VERB = re.compile(r"\b(read|reading|padh\w*|sunao)\b|पढ़|सुन�
 _READ_WHAT = re.compile(
     r"\b(this|it|that|screen|page|article|email|mail|message|text|document|doc|pdf|post|story|chapter|poem|letter|"
     r"note|notice|paragraph|lines?|everything|all|aloud|out|loud|to me|for me|on behalf|behalf|rest|more|next|again|"
-    r"continue|ye|yeh|isko|ise|sunao|padho)\b|इसे|ये|यह|सुनाओ|पढ़ो", re.I)
+    r"continue|here|ye|yeh|isko|ise|sunao|padho)\b|इसे|ये|यह|सुनाओ|पढ़ो", re.I)
 # "don't give me a summary", "line by line", "word by word": always the words themselves.
 # ("somebody" is how speech recognition heard "summary" in the owner's log.)
 _VERBATIM = re.compile(
@@ -105,6 +105,15 @@ def is_read_aloud(prompt: str) -> bool:
     if _VERBATIM.search(p):
         return True
     return bool(_READ_WHAT.search(p)) and not _ASKS_ABOUT.search(p)
+
+
+_VISIBLE_ONLY = re.compile(r"\b(from here|this part|this paragraph|this bit|what i see|what's visible|visible part|"
+                           r"on screen only|jo dikh raha)\b", re.I)
+
+
+def visible_only(prompt: str) -> bool:
+    """"Read from here" / "this paragraph": only what's on screen, not the whole page."""
+    return bool(_VISIBLE_ONLY.search(prompt))
 
 
 def is_screen_question(prompt: str) -> bool:
