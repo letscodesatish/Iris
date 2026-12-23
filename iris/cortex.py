@@ -145,13 +145,17 @@ class LocalModel:
         except (urllib.error.URLError, OSError, TimeoutError):
             return False
 
-    def _body(self, messages: list[dict], stream: bool, max_tokens: int) -> bytes:
-        return json.dumps({
+    def _body(self, messages: list[dict], stream: bool, max_tokens: int, tools: list | None = None,
+              temperature: float = 0.5) -> bytes:
+        body = {
             "model": self.model, "stream": stream, "think": False, "keep_alive": self.KEEP_ALIVE,
             # 4K context keeps a 4B model 100% on the 6 GB GPU
-            "options": {"num_predict": max_tokens, "temperature": 0.5, "num_ctx": 4096},
+            "options": {"num_predict": max_tokens, "temperature": temperature, "num_ctx": 4096},
             "messages": messages,
-        }).encode()
+        }
+        if tools:
+            body["tools"] = tools
+        return json.dumps(body).encode()
 
     def answer(self, messages: list[dict], max_tokens: int = 600) -> dict:
         t0 = time.perf_counter()
@@ -164,15 +168,31 @@ class LocalModel:
 
     def stream(self, messages: list[dict], max_tokens: int = 600):
         """Yield text deltas as the model produces them."""
-        req = urllib.request.Request(self.url + "/api/chat", data=self._body(messages, True, max_tokens),
+        for kind, *rest in self.events(messages, max_tokens):
+            if kind == "text":
+                yield rest[0]
+
+    def events(self, messages: list[dict], max_tokens: int = 600, tools: list | None = None):
+        """Stream ("text", delta) as the model writes, or ("tool", name, args) when it asks for a tool."""
+        req = urllib.request.Request(self.url + "/api/chat",
+                                     data=self._body(messages, True, max_tokens, tools, 0.3 if tools else 0.5),
                                      headers={"Content-Type": "application/json"})
         with urllib.request.urlopen(req, timeout=self.timeout_s) as r:
             for line in r:
                 if not line.strip():
                     continue
                 d = json.loads(line)
-                piece = d.get("message", {}).get("content", "")
-                if piece:
-                    yield piece
+                msg = d.get("message", {})
+                for call in msg.get("tool_calls") or []:
+                    fn = call.get("function", {})
+                    args = fn.get("arguments") or {}
+                    if isinstance(args, str):
+                        try:
+                            args = json.loads(args)
+                        except ValueError:
+                            args = {"query": args}
+                    yield ("tool", fn.get("name", ""), args)
+                if msg.get("content"):
+                    yield ("text", msg["content"])
                 if d.get("done"):
                     return
