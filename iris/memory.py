@@ -40,6 +40,30 @@ class Memory:
             "(subject LIKE ? OR lower(content) LIKE ?) ORDER BY updated_at DESC LIMIT ?",
             (like, like, limit))
 
+    @staticmethod
+    def _words(text: str) -> set[str]:
+        import re
+        t = re.sub(r"'s\b|’s\b", "", text.lower())
+        words = {w.rstrip("s") if len(w) > 3 else w for w in re.findall(r"[a-z0-9]+", t)}
+        return words - {"my", "the", "a", "an", "of", "is", "what", "who", "me", "do", "you", "i", "am"}
+
+    def find(self, query: str, limit: int = 5) -> list[dict]:
+        """Live confirmed facts matching a spoken question loosely: "sister name" finds "sister's name",
+        "college" finds "college name", "what do I eat" finds "diet: eats paneer and dal"."""
+        q = self._words(query)
+        if not q:
+            return []
+        scored = []
+        for rec in self.all_live(200):
+            if rec["status"] != "confirmed":
+                continue
+            subj, body = self._words(rec["subject"]), self._words(rec["content"])
+            score = 3 * len(q & subj) + len(q & body) + (5 if subj == q else 0)
+            if score:
+                scored.append((score, rec["updated_at"], rec))
+        scored.sort(key=lambda x: (-x[0], -x[1]))
+        return [r for _, _, r in scored[:limit]]
+
     def correct(self, subject: str, new_content: str, *, source: str) -> dict:
         """Create a new confirmed record that supersedes all live records for the subject."""
         old = self.current(subject)
