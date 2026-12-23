@@ -2,6 +2,17 @@
 
 All notable changes to Iris. Versions follow [semantic versioning](https://semver.org).
 
+## [1.4.1] - 2026-12-23
+### Fixed
+- Saying "stop" didn't stop Iris. While talking, Iris only reacted to speech much louder than its own voice;
+  afterwards "okay, stop", "just stop", "that's enough" were sent to the AI as questions.
+### Added
+- A small keyword spotter (sherpa-onnx KWS, 3.3M parameters, Apache-2.0) hears "stop" / "enough" over
+  Iris's own voice; a hit that lines up with a similar word Iris was saying ("stock", "step") is ignored.
+- Stop phrases handled locally in the voice process: "okay, stop", "bas", "ruko", "chup", "be quiet"…;
+  "stop, repeat that in Hindi" stops and runs the rest. A stop said while Iris is thinking drops that answer.
+- `tools/setup_voice.py` downloads the spotter.
+
 ## [1.4.0] - 2026-12-23
 ### Added
 - Whole-page text through Windows UI Automation: the article (else the main section, else the document) of the

@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img alt="version" src="https://img.shields.io/badge/version-1.4.0-a78bfa">
+  <img alt="version" src="https://img.shields.io/badge/version-1.4.1-a78bfa">
   <img alt="platform" src="https://img.shields.io/badge/platform-Windows%2011-7aa2ff">
   <img alt="cost" src="https://img.shields.io/badge/running%20cost-%E2%82%B90-5eead4">
   <img alt="python" src="https://img.shields.io/badge/python-3.10%20%7C%203.11%2B-informational">
@@ -106,7 +106,8 @@ On first start Iris registers itself to start with Windows. You can turn that of
 | Click the orb / tray icon, or **Ctrl+Alt+Space** | open the chat window |
 | **Ctrl+Alt+M** | microphone on/off |
 | **Ctrl+Alt+H** | hide or show the orb |
-| **Ctrl+Alt+Backspace** or say “Iris, stop” | emergency stop |
+| Say **“stop”**, “okay, stop”, “that's enough”, “bas”, “ruko” | Iris stops talking or reading (even mid-sentence) |
+| **Ctrl+Alt+Backspace** or type `stop` in the chat | emergency stop (cancels all work until `resume`) |
 | Right-click the orb or tray icon | Listen now, Start with Windows, Quit |
 
 Built-in commands (instant, no AI needed): `open calculator`, `open notepad`, `remember that upload day is Friday`,
@@ -166,6 +167,7 @@ python -m unittest discover -s tests                         # core (stdlib only
 
 | Version | What it adds |
 |---|---|
+| **1.4.1** | “Stop” works while Iris is talking: a small keyword spotter hears “stop” / “enough” over Iris's own voice and ignores her own similar-sounding words; “okay, stop”, “just stop”, “bas” after an answer go quiet instead of being sent to the AI; a stop said while Iris is still thinking drops that answer. |
 | **1.4.0** | Whole-page reading through Windows accessibility: read-aloud and “summarise this article” get the entire article (exact text, below the fold too), not just the visible part; OCR stays the fallback. |
 | **1.3.1** | Read-aloud understands how people actually ask (“read the article on the screen”, “don't give me a summary, just read it”); memory finds facts however they're asked, learns diet and facts inside questions, keeps “remember this” as a note. |
 | **1.3.0** | Read-aloud: the main text of your window read out word for word (OCR line positions separate the body from menus and sidebars), from voice or chat, with Stop reading. |
