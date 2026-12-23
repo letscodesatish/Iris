@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img alt="version" src="https://img.shields.io/badge/version-1.2.0-a78bfa">
+  <img alt="version" src="https://img.shields.io/badge/version-1.3.0-a78bfa">
   <img alt="platform" src="https://img.shields.io/badge/platform-Windows%2011-7aa2ff">
   <img alt="cost" src="https://img.shields.io/badge/running%20cost-%E2%82%B90-5eead4">
   <img alt="python" src="https://img.shields.io/badge/python-3.10%20%7C%203.11%2B-informational">
@@ -40,6 +40,11 @@
   if the chat covers part of it) and answers about it. It says “Let me look.” first. The capture is deleted
   straight after reading, the text is used for that one answer only and never goes online, and password
   managers are never read.
+- **Reads the screen out loud for you.** “Read this to me”, “read this email”, “padh ke sunao”: Iris reads the
+  main text of your window word for word in its own voice, straight from the screen and never through the AI, so
+  nothing is reworded. Menus, tabs, sidebars and status bars are left out, wrapped lines are joined and code keeps
+  its line breaks. Say “Iris, stop” to cut it short; typed in the chat there's a **Stop reading** button. Scroll
+  and ask again for the next part.
 - **A small floating orb.** A 150 px animated iris that you can drag anywhere. It never takes focus or blocks
   other apps. The eye shows what Iris is doing: a violet ring means the microphone is live, a travelling light means it is thinking,
   a pulsing pupil means it is speaking.
@@ -143,6 +148,7 @@ known issues: [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
 | `VOICE_REPLY_WORDS` | `60` | target length of spoken answers (the chat has no limit) |
 | `WEB_ACCESS` | `true` | look things up online for current questions; `false` = answer only from the local model |
 | `HOME_CITY` | `""` | city used for “what's the weather?” when you don't name one (otherwise the city Iris learned, or it asks) |
+| `READ_ALOUD_CHARS` | `6000` | most text read out in one go |
 | `LEARN_ABOUT_ME` | `true` | pick up personal facts you mention; `false` = only what you ask it to “remember …” |
 | `PRESENCE_MODE` | `Normal` | `Quiet` / `Do Not Disturb` / `Meeting` / `Recording` silence spoken replies |
 | `APP_ALLOWLIST` | notepad, calculator, … | the only apps Iris may launch |
@@ -159,6 +165,7 @@ python -m unittest discover -s tests                         # core (stdlib only
 
 | Version | What it adds |
 |---|---|
+| **1.3.0** | Read-aloud: the main text of your window read out word for word (OCR line positions separate the body from menus and sidebars), from voice or chat, with Stop reading. |
 | **1.2.0** | Personal memory: learns facts about you from conversation, uses them in every answer, “what do you know about me?”, secrets refused. Screen reading on request with Windows OCR, owner-only. |
 | **1.1.0** | Answers from the internet: search (Brave → DuckDuckGo → Wikipedia), news headlines, weather; rules + the model + a doubt check decide when to search; follow-ups re-search; sources in the chat; “Let me check.” in voice. |
 | **1.0.1** | Iris starts Ollama itself if it is not running and keeps the model loaded; clearer message when the model is down. |

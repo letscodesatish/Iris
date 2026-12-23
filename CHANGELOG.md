@@ -2,6 +2,19 @@
 
 All notable changes to Iris. Versions follow [semantic versioning](https://semver.org).
 
+## [1.3.0] - 2026-12-23
+### Added
+- Read-aloud: "read this to me", "read this email", "padh ke sunao", "पढ़ो" read the main text of the owner's
+  window word for word, straight from OCR to the voice (never through the model). Starts 0.2–0.8 s after asking.
+- OCR now returns each line's position; `screen.main_text` keeps the body column, drops title bars, menus, tabs,
+  sidebars and status bars, joins wrapped lines and keeps early line breaks (code, lists).
+- From the chat: Iris's voice reads it (Windows' voice if the mic is off), with a **Stop reading** button.
+- Voice process accepts `say` and `hush` commands from the app.
+- Setting `READ_ALOUD_CHARS`; 4 more tests.
+### Security
+- Read-aloud uses the same owner-only screen permission; only a marker ("I read out …"), not the text, goes into
+  the conversation.
+
 ## [1.2.0] - 2026-12-23
 ### Added
 - Personal memory (`iris/profile.py`): facts the owner mentions about themselves are extracted in the background
