@@ -1,0 +1,14 @@
+{
+  "name": "iris-overlay",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Iris transparent desktop overlay (Electron, per-pixel alpha, click-through)",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "shot": "electron . --capture-evidence"
+  },
+  "devDependencies": {
+    "electron": "45.8.2"
+  }
+}
