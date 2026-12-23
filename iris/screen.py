@@ -12,6 +12,7 @@ import ctypes
 import ctypes.wintypes as wt
 import json
 import os
+import re
 import struct
 import subprocess
 import threading
@@ -62,6 +63,10 @@ dwmapi.DwmGetWindowAttribute.argtypes = [wt.HWND, wt.DWORD, ctypes.c_void_p, wt.
 # Never read these, even when asked: they show passwords and secrets.
 PRIVATE_APPS = {"keepass.exe", "keepassxc.exe", "1password.exe", "bitwarden.exe", "dashlane.exe", "lastpass.exe",
                 "enpass.exe", "nordpass.exe", "proton pass.exe", "credentialuibroker.exe", "consent.exe"}
+# Here "this" means what is visible right now (the end of a terminal, the code in view): read by OCR, not the
+# whole buffer through accessibility.
+VISIBLE_ONLY_APPS = {"windowsterminal.exe", "cmd.exe", "powershell.exe", "pwsh.exe", "conhost.exe", "code.exe",
+                     "devenv.exe", "pycharm64.exe", "idea64.exe", "sublime_text.exe", "notepad++.exe"}
 SHELL_WINDOWS = {"Program Manager", "Windows Input Experience", "Microsoft Text Input Application"}
 
 
@@ -211,10 +216,49 @@ $asTask = [System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
 function Await($op, [Type]$t) { $task = $asTask.MakeGenericMethod($t).Invoke($null, @($op)); $task.Wait(-1) | Out-Null; $task.Result }
 $engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()
 if (-not $engine) { $engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage([Windows.Globalization.Language]::new('en-US')) }
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+$AE = [System.Windows.Automation.AutomationElement]; $TS = [System.Windows.Automation.TreeScope]
+function Kind($name) { New-Object System.Windows.Automation.PropertyCondition($AE::LocalizedControlTypeProperty, $name) }
+# The whole text of a window through Windows accessibility (what screen readers use): includes the parts
+# scrolled out of view. Web pages: the <article> if there is one, else <main>, else the whole document.
+function PageText([IntPtr]$hwnd, [int]$max) {
+  $root = $AE::FromHandle($hwnd)
+  $docCond = New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::Document)
+  $doc = $null
+  for ($i = 0; $i -lt 6 -and -not $doc; $i++) {     # browsers build their tree on the first request
+    $doc = $root.FindFirst($TS::Descendants, $docCond); if (-not $doc) { Start-Sleep -Milliseconds 250 } }
+  if (-not $doc) { return @{ kind = 'none'; text = '' } }
+  $tp = $null
+  try { $tp = $doc.GetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern) } catch { }
+  if (-not $tp) { return @{ kind = 'none'; text = '' } }
+  $arts = $doc.FindAll($TS::Descendants, (Kind 'article'))
+  $mains = $doc.FindAll($TS::Descendants, (Kind 'main'))
+  $pick = $null; $kind = 'document'
+  if ($arts.Count -eq 1) { $pick = $arts[0]; $kind = 'article' }
+  elseif ($mains.Count -ge 1) { $pick = $mains[0]; $kind = 'main' }
+  elseif ($arts.Count -gt 1) {                       # several articles and no <main>: the longest one
+    $best = 0; foreach ($a in $arts) { $n = $tp.RangeFromChild($a).GetText(20000).Length; if ($n -gt $best) { $best = $n; $pick = $a } }
+    $kind = 'article' }
+  $text = if ($pick) { $tp.RangeFromChild($pick).GetText($max) } else { $tp.DocumentRange.GetText($max) }
+  return @{ kind = $kind; text = $text }
+}
 [Console]::Out.WriteLine('READY'); [Console]::Out.Flush()
 while ($true) {
   $path = [Console]::In.ReadLine()
   if ($path -eq $null -or $path -eq 'EXIT') { break }
+  if ($path.StartsWith('UIA ')) {
+    try {
+      $parts = $path.Split(' ')
+      $res = PageText ([IntPtr][long]$parts[1]) ([int]$parts[2])
+      $json = ConvertTo-Json -Compress @{ kind = $res.kind; text = [string]$res.text }
+      $b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($json))
+      [Console]::Out.WriteLine((ConvertTo-Json -Compress @{ ok = $true; text = $b64 }))
+    } catch {
+      [Console]::Out.WriteLine((ConvertTo-Json -Compress @{ ok = $false; error = $_.Exception.Message }))
+    }
+    [Console]::Out.Flush()
+    continue
+  }
   try {
     $file = Await ([Windows.Storage.StorageFile]::GetFileFromPathAsync($path)) ([Windows.Storage.StorageFile])
     $stream = Await ($file.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream])
@@ -263,10 +307,18 @@ class Ocr:
 
     def read(self, image: Path, timeout: float = 15) -> list[dict]:
         """OCR lines: [{"t": text, "x", "y", "w", "h"}] in image pixels, top to bottom."""
+        lines = self._ask(str(image), timeout, "Windows OCR")
+        return [lines] if isinstance(lines, dict) else lines
+
+    def page_text(self, hwnd: int, max_chars: int, timeout: float = 12) -> dict:
+        """{"kind": "article" | "main" | "document" | "none", "text": ...} through Windows accessibility."""
+        return self._ask(f"UIA {int(hwnd)} {int(max_chars)}", timeout, "Reading the page")
+
+    def _ask(self, line: str, timeout: float, what: str):
         with self.lock:
             if self.proc is None or self.proc.poll() is not None:
                 self._start()
-            self.proc.stdin.write(str(image) + "\n")
+            self.proc.stdin.write(line + "\n")
             self.proc.stdin.flush()
             out: list[str] = []
             t = threading.Thread(target=lambda: out.append(self.proc.stdout.readline()), daemon=True)
@@ -274,15 +326,14 @@ class Ocr:
             t.join(timeout)
             if not out:
                 self.close()
-                raise ScreenError("Windows OCR took too long")
+                raise ScreenError(f"{what} took too long")
         try:
             res = json.loads(out[0])
         except ValueError as e:
-            raise ScreenError("Windows OCR gave an unreadable answer") from e
+            raise ScreenError(f"{what} gave an unreadable answer") from e
         if not res.get("ok"):
-            raise ScreenError(f"Windows OCR failed: {res.get('error')}")
-        lines = json.loads(base64.b64decode(res.get("text") or "W10=").decode("utf-8", "replace"))
-        return [lines] if isinstance(lines, dict) else lines
+            raise ScreenError(f"{what} failed: {res.get('error')}")
+        return json.loads(base64.b64decode(res.get("text") or "W10=").decode("utf-8", "replace"))
 
     def close(self):
         if self.proc:
@@ -347,13 +398,52 @@ def main_text(lines: list[dict], height: int = 0) -> str:
     return "\n\n".join(paras)
 
 
-def read_screen(limit: int = 3000, main_only: bool = False) -> dict:
-    """Text of the window the owner is working in: {"app", "title", "text", "ms"}. Raises ScreenError.
-    main_only: just the body text (for reading aloud), without menus, tabs, sidebars and status bars."""
+def tidy_page(text: str, kind: str = "article") -> str:
+    """Accessibility text -> paragraphs for reading: one block per line, a full stop after headings and
+    bylines so the voice pauses, embedded-object marks removed. For a whole document (no <article>/<main>),
+    leading and trailing runs of very short lines (menus, footers) are dropped."""
+    text = text.replace("\r\n", "\n").replace("\r", "\n").replace("\ufffc", " ")
+    lines = [re.sub(r"[ \t\u00a0]+", " ", l).strip() for l in text.split("\n")]
+    lines = [l for l in lines if l]
+    if kind == "document":
+        short = lambda l: len(l.split()) <= 3
+        while lines and short(lines[0]):
+            lines.pop(0)
+        while lines and short(lines[-1]):
+            lines.pop()
+    out = []
+    for l in lines:
+        if l[-1:] not in ".!?:;\"')\u201d\u2019" and len(l.split()) <= 14:
+            l += "."
+        out.append(l)
+    return "\n\n".join(out)
+
+
+def _cut(text: str, limit: int) -> str:
+    if len(text) <= limit:
+        return text
+    cut = text.rfind("\n\n", 0, limit)
+    return text[: cut if cut > limit // 2 else limit] + "\n[…the rest of the window was cut off]"
+
+
+def read_screen(limit: int = 3000, main_only: bool = False, whole_page: bool = False) -> dict:
+    """Text of the window the owner is working in: {"app", "title", "text", "ms", "source"}. Raises ScreenError.
+    main_only: just the body text (for reading aloud), without menus, tabs, sidebars and status bars.
+    whole_page: the whole article/document through Windows accessibility, including what's scrolled out of view
+    (falls back to OCR of the visible window when the app doesn't expose its text)."""
     t0 = time.perf_counter()
     w = target_window()
     if w.app.lower() in PRIVATE_APPS:
         raise ScreenError(f"{w.app} is a password or security window, so I won't read it")
+    if whole_page and w.app.lower() not in VISIBLE_ONLY_APPS:
+        try:
+            page = _ocr.page_text(w.hwnd, limit + 2000)
+        except ScreenError:
+            page = {"kind": "none", "text": ""}
+        text = tidy_page(page.get("text") or "", page.get("kind", "document"))
+        if len(text) >= 150:
+            return {"app": w.app, "title": w.title, "text": _cut(text, limit), "source": "page:" + page["kind"],
+                    "ms": round((time.perf_counter() - t0) * 1000)}
     width, height, bgra = capture(w)
     tmp = DATA_DIR / "tmp" / f"screen-{os.getpid()}-{int(time.time() * 1000)}.bmp"
     tmp.parent.mkdir(parents=True, exist_ok=True)
@@ -363,6 +453,5 @@ def read_screen(limit: int = 3000, main_only: bool = False) -> dict:
     finally:
         tmp.unlink(missing_ok=True)
     text = main_text(lines, height) if main_only else "\n".join(l["t"].strip() for l in lines if l["t"].strip())
-    if len(text) > limit:
-        text = text[:limit] + "\n[…the rest of the window was cut off]"
-    return {"app": w.app, "title": w.title, "text": text, "ms": round((time.perf_counter() - t0) * 1000)}
+    return {"app": w.app, "title": w.title, "text": _cut(text, limit), "source": "visible",
+            "ms": round((time.perf_counter() - t0) * 1000)}
