@@ -40,9 +40,15 @@ def _app(name: str) -> str:
 
 
 _RULES: list[tuple[re.Pattern, callable]] = [
-    (re.compile(r"^(stop|cancel|abort|emergency stop|ruko|roko|bas|रुको|रोको|रुक जाओ|बस|बंद करो)[.!। ]*$", re.I),
+    # The emergency stop needs those words: a plain "stop" only means "stop talking / reading" (control.hush),
+    # because people say it all the time and an emergency stop pauses everything until "resume".
+    (re.compile(r"^(emergency stop|stop everything|stop all( work)?|abort( everything)?|kill switch)[.!। ]*$", re.I),
      lambda m: Intent("control", "control.stop", {}, "Emergency stop")),
-    (re.compile(r"^(resume|continue)[.! ]*$", re.I),
+    (re.compile(r"^(?:(?:ok(?:ay)?|just|now|please|iris)[,.!]?\s+)*(stop( it| reading| talking| speaking)?|"
+                r"that'?s enough|enough|be quiet|shut up|quiet|pause|cancel|ruko|roko|bas|chup|"
+                r"रुको|रोको|रुक जाओ|बस|चुप|बंद करो)[.!। ]*$", re.I),
+     lambda m: Intent("control", "control.hush", {}, "Stop talking")),
+    (re.compile(r"^(resume|continue|start again|unpause|resume work)[.! ]*$", re.I),
      lambda m: Intent("control", "control.resume", {}, "Resume after stop")),
     (re.compile(r"^(?:please\s+)?(?:open|launch|start|kholo|chalu karo)\s+(?:the\s+)?(.+?)[.!]*$", re.I),
      lambda m: Intent("fast", "app.launch", {"app": _app(m.group(1))}, f"Launch {m.group(1).strip()}")),
