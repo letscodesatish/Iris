@@ -125,6 +125,25 @@ async function ensureCore() {
   return 'failed';
 }
 
+// Ollama (the local AI model server) normally starts from its own Startup shortcut, but that can lag
+// far behind login or not happen at all. If it is not answering, start Ollama's own tray app, which
+// runs the server. Started detached so Ollama keeps running on its own, like a normal launch.
+const OLLAMA_APP = path.join(process.env.LOCALAPPDATA || '', 'Programs', 'Ollama', 'ollama app.exe');
+let ollamaLaunchedAt = 0;
+function ollamaUp() {
+  return new Promise((resolve) => {
+    const req = http.get({ host: '127.0.0.1', port: 11434, path: '/api/tags', timeout: 3000 }, (res) => { res.resume(); resolve(res.statusCode === 200); });
+    req.on('timeout', () => { req.destroy(); resolve(false); });
+    req.on('error', () => resolve(false));
+  });
+}
+async function ensureOllama() {
+  if (CAPTURE || await ollamaUp()) return;
+  if (Date.now() - ollamaLaunchedAt < 60000 || !fs.existsSync(OLLAMA_APP)) return;  // give a launch a minute to come up
+  ollamaLaunchedAt = Date.now();
+  try { spawn(OLLAMA_APP, [], { detached: true, stdio: 'ignore', windowsHide: true }).unref(); } catch { /* not installed */ }
+}
+
 function setMic(on) {
   prefs.mic = on; savePrefs();
   if (on && fs.existsSync(VOICE_PY)) voice.start(); else voice.stop();
@@ -287,6 +306,8 @@ app.whenReady().then(async () => {
   createChat();
   // Watchdog: keep a core alive no matter who started it.
   setInterval(async () => { if (!quitting && !core.running && !(await coreUp())) core.start(); }, 10000);
+  ensureOllama();
+  setInterval(() => { if (!quitting) ensureOllama(); }, 15000);
 
   if (!CAPTURE) {
     tray = new Tray(nativeImage.createFromPath(ICON));
