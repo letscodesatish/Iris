@@ -2,6 +2,15 @@
 
 All notable changes to Iris. Versions follow [semantic versioning](https://semver.org).
 
+## [1.4.2] - 2026-12-23
+### Fixed
+- Typing "stop" in the chat (e.g. to stop a reading) turned on the emergency stop, so every later question was
+  refused with "emergency stop is active" until "resume". A plain "stop", "okay, stop", "bas"… now only stops
+  Iris talking (voice and the Windows fallback voice).
+### Changed
+- The emergency stop needs "emergency stop", "stop everything", "abort" or Ctrl+Alt+Backspace.
+- While it is on, Iris answers "The emergency stop is on… say 'Iris, resume' or type resume".
+
 ## [1.4.1] - 2026-12-23
 ### Fixed
 - Saying "stop" didn't stop Iris. While talking, Iris only reacted to speech much louder than its own voice;

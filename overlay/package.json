@@ -1,6 +1,6 @@
 {
   "name": "iris-overlay",
-  "version": "1.4.1",
+  "version": "1.4.2",
   "private": true,
   "description": "Iris transparent desktop overlay (Electron, per-pixel alpha, click-through)",
   "main": "main.js",

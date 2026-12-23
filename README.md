@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img alt="version" src="https://img.shields.io/badge/version-1.4.1-a78bfa">
+  <img alt="version" src="https://img.shields.io/badge/version-1.4.2-a78bfa">
   <img alt="platform" src="https://img.shields.io/badge/platform-Windows%2011-7aa2ff">
   <img alt="cost" src="https://img.shields.io/badge/running%20cost-%E2%82%B90-5eead4">
   <img alt="python" src="https://img.shields.io/badge/python-3.10%20%7C%203.11%2B-informational">
@@ -106,13 +106,13 @@ On first start Iris registers itself to start with Windows. You can turn that of
 | Click the orb / tray icon, or **Ctrl+Alt+Space** | open the chat window |
 | **Ctrl+Alt+M** | microphone on/off |
 | **Ctrl+Alt+H** | hide or show the orb |
-| Say **“stop”**, “okay, stop”, “that's enough”, “bas”, “ruko” | Iris stops talking or reading (even mid-sentence) |
-| **Ctrl+Alt+Backspace** or type `stop` in the chat | emergency stop (cancels all work until `resume`) |
+| Say or type **“stop”**, “okay, stop”, “that's enough”, “bas”, “ruko” | Iris stops talking or reading (even mid-sentence) |
+| **Ctrl+Alt+Backspace**, or say/type “emergency stop” | emergency stop: pauses all work until you say or type `resume` |
 | Right-click the orb or tray icon | Listen now, Start with Windows, Quit |
 
 Built-in commands (instant, no AI needed): `open calculator`, `open notepad`, `remember that upload day is Friday`,
 `what's my upload day`, `correct upload day to Saturday`, `forget upload day` (asks for approval),
-`add task: script the sponsor video`, `what should I do today`, `stop`, `resume`.
+`add task: script the sponsor video`, `what should I do today`, `stop`, `emergency stop`, `resume`.
 
 Command line: `python -m iris cmd "open notepad"`, `python -m iris brief`, `python -m iris export-memory`.
 
@@ -167,6 +167,7 @@ python -m unittest discover -s tests                         # core (stdlib only
 
 | Version | What it adds |
 |---|---|
+| **1.4.2** | A typed “stop” no longer turns on the emergency stop (which paused everything until “resume”); it just stops Iris talking. The emergency stop needs “emergency stop” or Ctrl+Alt+Backspace, and while it's on Iris says how to resume. |
 | **1.4.1** | “Stop” works while Iris is talking: a small keyword spotter hears “stop” / “enough” over Iris's own voice and ignores her own similar-sounding words; “okay, stop”, “just stop”, “bas” after an answer go quiet instead of being sent to the AI; a stop said while Iris is still thinking drops that answer. |
 | **1.4.0** | Whole-page reading through Windows accessibility: read-aloud and “summarise this article” get the entire article (exact text, below the fold too), not just the visible part; OCR stays the fallback. |
 | **1.3.1** | Read-aloud understands how people actually ask (“read the article on the screen”, “don't give me a summary, just read it”); memory finds facts however they're asked, learns diet and facts inside questions, keeps “remember this” as a note. |
