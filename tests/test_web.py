@@ -160,7 +160,7 @@ class EngineLookupTests(unittest.TestCase):
             {"title": "Andy Burnham", "url": "https://en.wikipedia.org/wiki/Andy_Burnham", "source": "en.wikipedia.org", "date": "2026-12-22"}])
 
     def tearDown(self):
-        self.e.store.db.close()
+        self.e.close()
         self.tmp.cleanup()
 
     def test_fresh_question_searches_and_answers_from_results(self):

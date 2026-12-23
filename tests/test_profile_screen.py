@@ -80,7 +80,7 @@ class ProfileEngineTests(unittest.TestCase):
         e.learn_from("I moved to Bengaluru", "owner.text")
         self.assertEqual([h["content"] for h in e.memory.current("city")], ["Bengaluru"])
         self.assertEqual(len(e.memory.history("city")), 2)                            # old value kept as history
-        e.store.db.close()
+        e.close()
 
     def test_facts_reach_the_model_and_secrets_dont(self):
         e = engine(self.tmp.name)
@@ -94,7 +94,7 @@ class ProfileEngineTests(unittest.TestCase):
         self.assertNotIn("hunter2", str(list(e.history["chat"])))
         self.assertFalse(e.handle("remember that my bank pin is 4321")["ok"])
         self.assertEqual(e.memory.current("bank pin"), [])
-        e.store.db.close()
+        e.close()
 
     def test_only_the_owner_can_read_the_profile(self):
         e = engine(self.tmp.name)
@@ -104,7 +104,7 @@ class ProfileEngineTests(unittest.TestCase):
         self.assertFalse(r["ok"])
         self.assertNotIn("Arjun", r["text"])
         self.assertFalse(e.handle("what is my name", source="mail.inbox")["ok"])
-        e.store.db.close()
+        e.close()
 
     def test_learning_only_from_the_owner(self):
         e = engine(self.tmp.name)
@@ -112,7 +112,44 @@ class ProfileEngineTests(unittest.TestCase):
             e._learn_later("I live in Chennai", "web.page", "c1")
             e._learn_later("I live in Chennai", "owner.voice", "c2")
         self.assertEqual(th.call_count, 1)
-        e.store.db.close()
+        e.close()
+
+
+class OwnerLogTests(unittest.TestCase):
+    """Phrasings and failures seen in real use (2026-12-23), with made-up personal details."""
+
+    def test_read_aloud_phrases_from_the_log(self):
+        for q in ["read the article on the screen", "Now you can read on behalf of me",
+                  "don't give me somebody, only you have to read it", "Don't tell me summary, you just read it and",
+                  "read it line by line", "continue reading"]:
+            self.assertTrue(research.is_read_aloud(q), q)
+        for q in ["how do I read a file in python", "what did you read", "summarize this page"]:
+            self.assertFalse(research.is_read_aloud(q), q)
+
+    def test_sister_name_is_found_however_it_is_asked(self):
+        tmp = tempfile.TemporaryDirectory()
+        e = engine(tmp.name)
+        e.memory.remember("sister's name", "Riya Verma", source="owner.voice.learned")
+        e.memory.remember("diet", "eats paneer and dal", source="owner.voice.learned")
+        self.assertIn("Riya Verma", e.handle("what is my sister name?", source="owner.voice")["text"])
+        self.assertEqual(e.memory.find("what do I eat")[0]["subject"], "diet")
+        r = e.handle("what is my favourite colour", source="owner.voice")     # unknown: the model answers
+        self.assertEqual(r["text"], "Sure.")
+        e.close()
+        tmp.cleanup()
+
+    def test_remember_this_keeps_a_note_when_no_fact_comes_out(self):
+        tmp = tempfile.TemporaryDirectory()
+        e = engine(tmp.name)                                                    # FakeModel extracts nothing
+        e.learn_from("So, no, no, I am just eating paneer and dal, so remember this.", "owner.voice")
+        self.assertEqual([r["content"] for r in e.memory.current("note")], ["I am just eating paneer and dal"])
+        e.close()
+        tmp.cleanup()
+
+    def test_iris_is_never_the_owners_name(self):
+        got = profile.extract(FakeModel('{"facts": [{"subject": "name", "value": "Iris"}, {"subject": "diet", "value": "vegetarian"}]}'),
+                              "Iris, as a vegetarian how do I get protein?", [])
+        self.assertEqual(got, [("diet", "vegetarian")])
 
 
 class ScreenTests(unittest.TestCase):
@@ -123,7 +160,7 @@ class ScreenTests(unittest.TestCase):
         self.e = engine(self.tmp.name)
 
     def tearDown(self):
-        self.e.store.db.close()
+        self.e.close()
         self.tmp.cleanup()
 
     def test_screen_questions(self):
@@ -213,7 +250,7 @@ class ReadAloudTests(unittest.TestCase):
         with mock.patch.object(screen, "read_screen", return_value=seen) as rs:
             self.assertFalse(e.handle("read this aloud", source="web.page")["ok"])
         rs.assert_not_called()
-        e.store.db.close()
+        e.close()
         tmp.cleanup()
 
 

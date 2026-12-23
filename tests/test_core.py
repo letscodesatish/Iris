@@ -52,7 +52,7 @@ class RoutingTests(unittest.TestCase):
             self.assertTrue(r.get("degraded"))
             self.assertIn("isn't running", r["text"])
             self.assertIn("still work", r["text"])           # says what does still work
-            e.store.db.close()
+            e.close()
 
 
 class MemoryTests(unittest.TestCase):  # AT-08
@@ -60,7 +60,7 @@ class MemoryTests(unittest.TestCase):  # AT-08
         with tempfile.TemporaryDirectory() as d:
             e = make_engine(d)
             e.handle("remember that upload day is Friday")
-            e.store.db.close()
+            e.close()
             e2 = make_engine(d)  # restart
             self.assertIn("Friday", e2.handle("what do you remember about upload day")["text"])
             e2.handle("correct upload day to Saturday")
@@ -78,7 +78,7 @@ class MemoryTests(unittest.TestCase):  # AT-08
             r = e2.approve_pending("owner.ui")
             self.assertTrue(r["ok"])
             self.assertEqual(e2.memory.current("upload day"), [])
-            e2.store.db.close()
+            e2.close()
 
 
 class SecurityTests(unittest.TestCase):  # AT-15
@@ -95,7 +95,7 @@ class SecurityTests(unittest.TestCase):  # AT-15
                 e.guardian.grant("mail.send", {"to": "x", "body": "y"}, granted_by="untrusted.email")
             with self.assertRaises(PermissionError):
                 e.guardian.resume("untrusted.email")
-            e.store.db.close()
+            e.close()
 
     def test_invalid_args_and_spending(self):
         with tempfile.TemporaryDirectory() as d:
@@ -106,7 +106,7 @@ class SecurityTests(unittest.TestCase):  # AT-15
             self.assertFalse(g.decide("rm.rf", {}, source="owner.text").allowed)
             g.grant("spend", {"amount_inr": 50}, granted_by="owner.ui")
             self.assertFalse(g.decide("spend", {"amount_inr": 50}, source="owner.ui").allowed)  # limit is 0
-            e.store.db.close()
+            e.close()
 
     def test_approval_bound_to_exact_params(self):
         with tempfile.TemporaryDirectory() as d:
@@ -115,7 +115,7 @@ class SecurityTests(unittest.TestCase):  # AT-15
             g.grant("mail.send", {"to": "a@b.c", "body": "hi"}, granted_by="owner.ui")
             self.assertTrue(g.decide("mail.send", {"to": "a@b.c", "body": "hi"}, source="owner.ui").allowed)
             self.assertFalse(g.decide("mail.send", {"to": "evil@b.c", "body": "hi"}, source="owner.ui").allowed)
-            e.store.db.close()
+            e.close()
 
     def test_unlisted_app_refused(self):
         with tempfile.TemporaryDirectory() as d:
@@ -123,13 +123,13 @@ class SecurityTests(unittest.TestCase):  # AT-15
             r = e.handle("open cmd")
             self.assertFalse(r["ok"])
             self.assertIn("not in the allowed", r["text"])
-            e.store.db.close()
+            e.close()
 
     def test_observer_mode_blocks_actions(self):
         with tempfile.TemporaryDirectory() as d:
             e = make_engine(d, AUTONOMY_MODE="Observer")
             self.assertFalse(e.handle("open notepad")["ok"])
-            e.store.db.close()
+            e.close()
 
 
 class TaskAndRecoveryTests(unittest.TestCase):  # AT-16
@@ -142,10 +142,10 @@ class TaskAndRecoveryTests(unittest.TestCase):  # AT-16
                 e.tasks.move(t["id"], "SUCCEEDED")
             e.tasks.move(t["id"], "PLANNED")
             e.tasks.move(t["id"], "RUNNING")
-            e.store.db.close()
+            e.close()
             e2 = make_engine(d)  # crash + restart
             self.assertEqual(e2.tasks.get(t["id"])["state"], "FAILED")
-            e2.store.db.close()
+            e2.close()
 
     def test_emergency_stop_cancels_and_blocks(self):
         with tempfile.TemporaryDirectory() as d:
@@ -157,7 +157,7 @@ class TaskAndRecoveryTests(unittest.TestCase):  # AT-16
             self.assertFalse(e.handle("remember that x is y")["ok"])
             e.handle("resume")
             self.assertTrue(e.handle("remember that x is y")["ok"])
-            e.store.db.close()
+            e.close()
 
 
 class ServerTests(unittest.TestCase):
@@ -189,7 +189,7 @@ class ServerTests(unittest.TestCase):
             self.assertTrue(req("/state")["stopped"])
             httpd.shutdown()
             httpd.server_close()
-            e.store.db.close()
+            e.close()
 
 
 
