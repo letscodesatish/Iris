@@ -319,7 +319,8 @@ class Engine:
         self.emit("looking", correlation_id=corr)
         t0 = time.perf_counter()
         try:
-            seen = screen.read_screen()
+            # A browser page or document: the whole article (what "summarise this" means), not just what's visible.
+            seen = screen.read_screen(5000, whole_page=not research.visible_only(prompt))
         except screen.ScreenError as e:
             return self._reply(corr, f"I couldn't read your screen: {e}.", intent, ok=False, extra={"screen_error": str(e)})
         if not seen["text"].strip():
@@ -343,7 +344,8 @@ class Engine:
         self.last_model_latency_ms = latency
         return self._reply(corr, text, intent, ok=True, level=2,
                            extra={"latency_ms": latency, "provider": "ollama:" + self.model.model, "cost_inr": 0,
-                                  "screen": {"app": seen["app"], "title": seen["title"][:120], "read_ms": seen["ms"]}})
+                                  "screen": {"app": seen["app"], "title": seen["title"][:120], "read_ms": seen["ms"],
+                                             "source": seen.get("source")}})
 
     def _read_aloud(self, intent, corr, source, channel, prompt, say, on_status):
         """Read the main text of the owner's window out word for word: straight from OCR to the voice, never
@@ -355,7 +357,8 @@ class Engine:
             on_status("reading")
         self.emit("reading", correlation_id=corr)
         try:
-            seen = screen.read_screen(self.cfg.READ_ALOUD_CHARS, main_only=True)
+            seen = screen.read_screen(self.cfg.READ_ALOUD_CHARS, main_only=True,
+                                      whole_page=not research.visible_only(prompt))
         except screen.ScreenError as e:
             return self._reply(corr, f"I couldn't read your screen: {e}.", intent, ok=False, extra={"screen_error": str(e)})
         text = seen["text"].replace("[…the rest of the window was cut off]", "That's as much as I can read at once. "
@@ -373,7 +376,8 @@ class Engine:
         self.last_web[channel] = None
         return self._reply(corr, text, intent, ok=True, level=2,
                            extra={"read_aloud": True, "cost_inr": 0,
-                                  "screen": {"app": seen["app"], "title": seen["title"][:120], "read_ms": seen["ms"]}})
+                                  "screen": {"app": seen["app"], "title": seen["title"][:120], "read_ms": seen["ms"],
+                                             "source": seen.get("source")}})
 
     def _forced_lookup(self, prompt: str, history: list[dict], channel: str = "chat"):
         """Questions that clearly need fresh information go straight to the right source."""
