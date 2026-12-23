@@ -1,4 +1,4 @@
-# Iris: status (2026-12-22)
+# Iris: status (2026-12-23)
 
 ## How to run
 - `powershell -File launch.ps1`: starts the overlay, which starts the core if needed.
@@ -30,6 +30,7 @@ The brief's i3-10105F / RTX 5060 Ti 16 GB desktop is **not** this machine. Every
 | Voice: live microphone with a human speaker | Implemented, **not verified** | needs owner |
 | Barge-in / echo handling | Implemented, not measured | no echo cancellation |
 | Voice state on the orb (listening/thinking/speaking) | Implemented; heartbeat bug fixed (voice always read "not running" after 15 s) | `overlay/orb.js`, `VoiceHeartbeatTests` |
+| Web answers: search, news, weather, sources in chat, "Let me check." in voice | Functionally verified live | `tests/test_web.py` (17 offline tests); live: IPL winner, UK PM (2026 sources), Delhi/Mumbai/Bengaluru weather, ISRO headlines, follow-ups "how old is he" / "and in Mumbai?"; voice first words 2–4 s after the question; `docs/evidence/iris-web-answer.png` |
 | Gemini Live (primary tier) | Not started (needs owner API key + zero-cost check) | |
 | Gmail / Calendar / Drive / Sheets / YouTube / vidIQ / GitHub | Not started (needs owner OAuth) | |
 | Visible AI cursor, UI Automation, OCR | Not started | |
