@@ -29,6 +29,7 @@ class Engine:
         self._lock = threading.Lock()
         self.started_at = time.time()
         self.last_model_latency_ms: int | None = None
+        self.model_wait_s = 12.0   # how long a question waits for Ollama to come up before giving up
         # Short rolling conversation per channel, so follow-up questions ("and what about…") make sense.
         self.history: dict[str, deque] = {"voice": deque(maxlen=12), "chat": deque(maxlen=16)}
         # Recover: anything left RUNNING/VERIFYING by a crash is not silently re-run.
@@ -155,10 +156,11 @@ class Engine:
                            intent, ok=False, extra={"task_id": task["id"], "evidence": res})
 
     def _reason(self, intent: Intent, corr: str, source: str = "owner.text", on_delta=None) -> dict:
-        ok, why = self.model.available()
+        ok, why = self.model.wait_available(self.model_wait_s)
         if not ok:
-            return self._reply(corr, f"My local reasoning model is unavailable ({why}). Fast commands still work.",
-                               intent, ok=False, extra={"degraded": True})
+            return self._reply(corr, "My AI model isn't running right now, so I can't answer that. I'm trying to start "
+                               "Ollama; please ask again in a few seconds. Commands like opening apps still work.",
+                               intent, ok=False, extra={"degraded": True, "reason": why})
         channel = "voice" if source == "owner.voice" else "chat"
         self.emit("thinking", correlation_id=corr, provider="ollama:" + self.model.model)
         prompt = intent.args["prompt"]

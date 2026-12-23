@@ -114,6 +114,24 @@ class LocalModel:
         except (urllib.error.URLError, OSError, TimeoutError) as e:
             return False, f"Ollama unreachable: {e}"
 
+    def loaded(self) -> bool:
+        """True if the model is in memory right now (Ollama /api/ps)."""
+        try:
+            with urllib.request.urlopen(self.url + "/api/ps", timeout=3) as r:
+                names = {m.get(k, "") for m in json.load(r).get("models", []) for k in ("name", "model")}
+            return self.model in names or f"{self.model}:latest" in names
+        except (urllib.error.URLError, OSError, TimeoutError, ValueError):
+            return False
+
+    def wait_available(self, seconds: float) -> tuple[bool, str]:
+        """Ollama may be starting (Iris launches it if it is down); give it a moment before giving up."""
+        deadline = time.time() + seconds
+        ok, why = self.available()
+        while not ok and time.time() < deadline:
+            time.sleep(1)
+            ok, why = self.available()
+        return ok, why
+
     def warm(self) -> bool:
         """Load the model into memory now (and keep it there) so the first question isn't an 18 s wait."""
         body = {"model": self.model, "prompt": "", "keep_alive": self.KEEP_ALIVE,

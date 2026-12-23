@@ -46,10 +46,12 @@ class RoutingTests(unittest.TestCase):
     def test_deep_path_degrades_honestly(self):  # AT-06
         with tempfile.TemporaryDirectory() as d:
             e = make_engine(d)
+            e.model_wait_s = 0
             r = e.handle("explain quantum tunnelling simply")
             self.assertFalse(r["ok"])
             self.assertTrue(r.get("degraded"))
-            self.assertIn("unavailable", r["text"])
+            self.assertIn("isn't running", r["text"])
+            self.assertIn("still work", r["text"])           # says what does still work
             e.store.db.close()
 
 
