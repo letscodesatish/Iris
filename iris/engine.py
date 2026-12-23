@@ -8,7 +8,7 @@ import time
 from collections import deque
 from pathlib import Path
 
-from . import control, research
+from . import control, profile, research, screen
 from .config import Config, DATA_DIR, load_config, now_local
 from .cortex import Intent, LocalModel, parse, persona
 from .guardian import Guardian
@@ -30,6 +30,7 @@ class Engine:
         self._lock = threading.Lock()
         self.started_at = time.time()
         self.last_model_latency_ms: int | None = None
+        self._learn_lock = threading.Lock()
         self.last_web: dict[str, str | None] = {}   # channel -> tool used for the previous answer, if any
         self.model_wait_s = 12.0   # how long a question waits for Ollama to come up before giving up
         # Short rolling conversation per channel, so follow-up questions ("and what about…") make sense.
@@ -108,6 +109,21 @@ class Engine:
                      for h in hits[:5]]
             return self._reply(corr, "; ".join(lines), intent, ok=True, level=1,
                                visual={"type": "facts", "title": args["query"], "items": lines})
+        if a == "memory.list":
+            facts = self.profile_facts()
+            if not facts:
+                return self._reply(corr, "I don't know anything about you yet. Tell me things like your name, your "
+                                   "college or what you like, and I'll remember them.", intent, ok=True)
+            lines = [f"{f['subject']}: {f['content']}" for f in facts]
+            spoken = "Here's what I know about you. " + "; ".join(lines[:12]) + "."
+            return self._reply(corr, spoken if source == "owner.voice" else
+                               "Here's what I know about you (stored only on this laptop):\n\n" +
+                               "\n".join(f"- **{f['subject']}**: {f['content']}" for f in facts) +
+                               "\n\nSay \"forget <thing>\" or \"correct <thing> to …\" to change any of it.",
+                               intent, ok=True, level=1, visual={"type": "facts", "title": "About you", "items": lines})
+        if a in ("memory.write", "memory.correct") and profile.is_secret(args["subject"], args["content"]):
+            return self._reply(corr, "I don't store passwords, PINs, OTPs or card, bank, Aadhaar or PAN numbers. "
+                               "Keep those in a password manager.", intent, ok=False)
         if a == "memory.write":
             rec = self.memory.remember(args["subject"], args["content"], source=source)
             return self._reply(corr, f"Noted: {rec['subject']} is {rec['content']}.", intent, ok=True, level=1)
@@ -170,9 +186,7 @@ class Engine:
         prompt = intent.args["prompt"]
         now = now_local(self.cfg).strftime("%A %d %B %Y, %I:%M %p")
         system = persona(channel, now, self.cfg.VOICE_REPLY_WORDS)
-        facts = [h for h in self.memory.search(prompt.split()[-1] if prompt.split() else "", 5) if h["status"] == "confirmed"]
-        if facts:
-            system += "\n\nThings the user asked you to remember:\n" + "\n".join(f"- {h['subject']}: {h['content']}" for h in facts)
+        system += profile.prompt_block(self.profile_facts())
         history = list(self.history[channel])
         user = {"role": "user", "content": prompt}
         max_tokens = 220 if channel == "voice" else 900
@@ -181,6 +195,14 @@ class Engine:
         parts: list[str] = []
         sources: list[dict] = []
         web_used, web_error = None, None
+        if profile.shares_secret(prompt):
+            # Not sent to the model and not kept in the conversation.
+            return self._reply(corr, "Please don't tell me passwords, PINs, OTPs or card, bank, Aadhaar or PAN "
+                               "numbers: I won't keep them. A password manager is the safe place for those.",
+                               intent, ok=True, extra={"secret_refused": True})
+        if research.is_screen_question(prompt):
+            return self._screen_answer(intent, corr, source, channel, prompt, system, now, history, user,
+                                       max_tokens, say, on_status)
         try:
             call = self._forced_lookup(prompt, history, channel) if self.cfg.WEB_ACCESS else None
             if call is None:
@@ -218,10 +240,84 @@ class Engine:
         self.history[channel].append(user)
         self.history[channel].append({"role": "assistant", "content": text})
         self.last_web[channel] = web_used["tool"] if web_used else None
+        self._learn_later(prompt, source, corr)
         extra = {"latency_ms": latency, "provider": "ollama:" + self.model.model, "cost_inr": 0}
         if web_used:
             extra.update(web=web_used, sources=sources[:6], web_error=web_error)
         return self._reply(corr, text, intent, ok=True, level=2, extra=extra)
+
+    # ---- the owner's profile -------------------------------------------------------------------------
+    def _known(self, *subjects: str) -> str:
+        for sub in subjects:
+            live = self.memory.current(sub)
+            if live:
+                return live[0]["content"]
+        return ""
+
+    def profile_facts(self, limit: int = 60) -> list[dict]:
+        return [f for f in self.memory.all_live(limit) if f["status"] == "confirmed"]
+
+    def _learn_later(self, message: str, source: str, corr: str) -> None:
+        """Pull personal facts out of the owner's message in the background (after the answer, so it never slows
+        a reply). Only the owner's own words are learned from: never web pages, the screen or other sources."""
+        if not self.cfg.LEARN_ABOUT_ME or source not in ("owner.voice", "owner.text") or not profile.mentions_self(message):
+            return
+        threading.Thread(target=self.learn_from, args=(message, source, corr), daemon=True).start()
+
+    def learn_from(self, message: str, source: str, corr: str | None = None) -> list[tuple[str, str]]:
+        with self._learn_lock:
+            try:
+                found = profile.extract(self.model, message, self.profile_facts())
+            except Exception:
+                return []
+            saved = []
+            for subject, value in found:
+                live = self.memory.current(subject)
+                if live and live[0]["content"].strip().lower() == value.lower():
+                    continue                                       # already known
+                rec = (self.memory.correct if live else self.memory.remember)(subject, value, source=source + ".learned")
+                saved.append((rec["subject"], rec["content"]))
+            if saved:
+                self.store.audit(decision="ALLOW", correlation_id=corr, source=source, operation="memory.learn",
+                                 target=", ".join(s for s, _ in saved))
+                self.emit("learned", correlation_id=corr, facts=[{"subject": s, "content": c} for s, c in saved])
+            return saved
+
+    # ---- the screen ------------------------------------------------------------------------------------
+    def _screen_answer(self, intent, corr, source, channel, prompt, system, now, history, user, max_tokens, say, on_status):
+        decision = self.guardian.decide("screen.read", {}, source=source, correlation_id=corr)
+        if not decision.allowed:
+            return self._reply(corr, "I can only read the screen when you ask me to.", intent, ok=False)
+        if on_status:
+            on_status("looking")
+        self.emit("looking", correlation_id=corr)
+        t0 = time.perf_counter()
+        try:
+            seen = screen.read_screen()
+        except screen.ScreenError as e:
+            return self._reply(corr, f"I couldn't read your screen: {e}.", intent, ok=False, extra={"screen_error": str(e)})
+        if not seen["text"].strip():
+            return self._reply(corr, f"I looked at {seen['title']}, but couldn't find any text on it.", intent, ok=False)
+        # Screen text stays on this laptop: no web tools in this answer, and it isn't kept in the history.
+        ask = {"role": "user", "content": research.with_screen(prompt, seen, now, channel)}
+        parts: list[str] = []
+        try:
+            for piece in self.model.stream([{"role": "system", "content": system + research.SCREEN_RULES},
+                                            *history[-2:], ask], max_tokens):
+                parts.append(piece)
+                say(piece)
+        except Exception as e:
+            if not parts:
+                return self._reply(corr, f"The local model failed: {e}", intent, ok=False, extra={"degraded": True})
+        text = "".join(parts).strip() or "(no answer)"
+        self.history[channel].append(user)
+        self.history[channel].append({"role": "assistant", "content": text})
+        self.last_web[channel] = None
+        latency = round((time.perf_counter() - t0) * 1000)
+        self.last_model_latency_ms = latency
+        return self._reply(corr, text, intent, ok=True, level=2,
+                           extra={"latency_ms": latency, "provider": "ollama:" + self.model.model, "cost_inr": 0,
+                                  "screen": {"app": seen["app"], "title": seen["title"][:120], "read_ms": seen["ms"]}})
 
     def _forced_lookup(self, prompt: str, history: list[dict], channel: str = "chat"):
         """Questions that clearly need fresh information go straight to the right source."""
@@ -238,7 +334,7 @@ class Engine:
             query = self._search_query(prompt, history)
             return "web_search", {"query": query}, f"{prompt} (meaning: {query})"
         if research.is_weather(prompt):
-            place = research.weather_place(prompt, self.cfg.HOME_CITY)
+            place = research.weather_place(prompt, self.cfg.HOME_CITY or self._known("city", "hometown"))
             return ("get_weather", {"place": place}) if place else None    # no place: the model asks which city
         if research.is_news(prompt):
             return ("get_news", {"topic": research.news_topic(prompt)})
