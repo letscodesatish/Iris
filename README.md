@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img alt="version" src="https://img.shields.io/badge/version-1.4.2-a78bfa">
+  <img alt="version" src="https://img.shields.io/badge/version-1.5.0-a78bfa">
   <img alt="platform" src="https://img.shields.io/badge/platform-Windows%2011-7aa2ff">
   <img alt="cost" src="https://img.shields.io/badge/running%20cost-%E2%82%B90-5eead4">
   <img alt="python" src="https://img.shields.io/badge/python-3.10%20%7C%203.11%2B-informational">
@@ -46,13 +46,26 @@
   through Windows accessibility (what screen readers use), so it's exact and leaves out menus, sidebars and
   footers; other apps fall back to reading the visible window with OCR. “Read from here” reads only what's on
   screen. Say “Iris, stop” to cut it short; typed in the chat there's a **Stop reading** button.
+- **Does tasks on your laptop.** Say or type what you want done and Iris does it with the keyboard and mouse,
+  like a person, then tells you what actually happened:
+  - “open chrome and search for python decorators”, “google how to make tea”, “search mechanical keyboard on amazon”
+  - “play kesariya on youtube”, “youtube pe lofi music chalao”, “pause the music”, “next song”, “volume up”
+  - “open notepad and write a short poem about rain” (Iris writes it with the AI, then types it)
+  - “type hello and press enter”, “click sign in”, “save it and close notepad”, “switch to vs code”,
+    “minimize chrome”, “new tab”, “scroll down”, “open whatsapp”, “go to github”
+  Common phrasings in English and Hinglish are understood instantly; anything else is planned by the local AI
+  from a fixed set of safe step types. Iris opens any app installed on the laptop and clicks buttons and links
+  by their names (Windows accessibility). The chat shows each step as it happens; say **“stop”** to cancel.
+  **Iris asks first** (“say approve”) before anything that sends a message (Enter in WhatsApp, Gmail…), buys,
+  pays, deletes, submits, or types into a terminal or system settings, and it **never types into a password
+  box**. Only you can start a task, and the AI that plans never sees web pages or your screen.
 - **A small floating orb.** A 150 px animated iris that you can drag anywhere. It never takes focus or blocks
   other apps. The eye shows what Iris is doing: a violet ring means the microphone is live, a travelling light means it is thinking,
   a pulsing pupil means it is speaking.
 - **A chat window when you want it.** Click the orb, the tray icon or press **Ctrl+Alt+Space**. Answers render
   markdown and code. Your voice conversations appear there too, so you can see exactly what Iris heard.
-- **Safe by design.** Iris launches only apps on an allow-list and checks that they really opened. Risky actions need your
-  on-screen approval for those exact parameters. Spending is capped at ₹0. There is an emergency stop (**Ctrl+Alt+Backspace**),
+- **Safe by design.** Every step of a task is checked by a permission system and checked afterwards; risky steps need your
+  approval for exactly that step, by voice or chat. Spending is capped at ₹0. There is an emergency stop (**Ctrl+Alt+Backspace**),
   and every action is written to an audit log.
 - **Private by default.** Speech recognition, voice, the AI model, your profile and screen reading all run
   locally. Only the search words of questions that need the internet leave the laptop (to the search sites
@@ -102,6 +115,8 @@ On first start Iris registers itself to start with Windows. You can turn that of
 | Do this | To |
 |---|---|
 | Say **“Iris, …”** / **“Hey Iris, …”** | ask anything by voice |
+| “Iris, open chrome and search …”, “play … on youtube”, “type … and press enter” | do a task on the laptop |
+| Say or type **“approve”** | let Iris do the step it's waiting on (sending, buying, terminals…) |
 | **Ctrl+Alt+I**, then speak | push-to-talk (no wake word) |
 | Click the orb / tray icon, or **Ctrl+Alt+Space** | open the chat window |
 | **Ctrl+Alt+M** | microphone on/off |
@@ -130,7 +145,8 @@ Command line: `python -m iris cmd "open notepad"`, `python -m iris brief`, `pyth
                                profile  learns personal facts in the background; screen: window OCR
                                guardian permissions, exact-parameter approvals, ₹0 cap, emergency stop
                                memory   SQLite: facts, corrections, history, audit log
-                               control  allow-listed app launch + window verification
+                               agent    plans (rules / model) → guardian checks each step → hands act → verify
+                               hands    SendInput keyboard/mouse, any installed app, Chrome, UI Automation clicks
                                                                        ▲
  overlay (Electron) ─ orb + chat windows, tray, hotkeys, supervises core + voice (auto-restart)
 ```
@@ -167,6 +183,7 @@ python -m unittest discover -s tests                         # core (stdlib only
 
 | Version | What it adds |
 |---|---|
+| **1.5.0** | Desktop agent: opens any installed app or website, searches Google/YouTube/Amazon…, plays YouTube videos, types, writes with the AI, presses keys, clicks buttons by name, manages windows, volume and music. Rules for common English/Hinglish phrasings, the local model for the rest; every step checked by the guardian, sensitive steps wait for “approve”, never types passwords, “stop” cancels. |
 | **1.4.2** | A typed “stop” no longer turns on the emergency stop (which paused everything until “resume”); it just stops Iris talking. The emergency stop needs “emergency stop” or Ctrl+Alt+Backspace, and while it's on Iris says how to resume. |
 | **1.4.1** | “Stop” works while Iris is talking: a small keyword spotter hears “stop” / “enough” over Iris's own voice and ignores her own similar-sounding words; “okay, stop”, “just stop”, “bas” after an answer go quiet instead of being sent to the AI; a stop said while Iris is still thinking drops that answer. |
 | **1.4.0** | Whole-page reading through Windows accessibility: read-aloud and “summarise this article” get the entire article (exact text, below the fold too), not just the visible part; OCR stays the fallback. |
@@ -185,7 +202,7 @@ Details for every release: [CHANGELOG.md](CHANGELOG.md).
 
 ## Roadmap
 
-- Computer control: acting inside apps with a visible AI cursor (UI Automation), with the same approval rules
+- Agent: multi-step tasks that look at the result of each step (e.g. fill a form from a document), a visible cursor
 - Gmail / Calendar / YouTube connectors (read-only first, owner consent)
 - Better Hindi speech recognition alongside English
 

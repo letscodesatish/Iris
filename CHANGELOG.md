@@ -2,6 +2,26 @@
 
 All notable changes to Iris. Versions follow [semantic versioning](https://semver.org).
 
+## [1.5.0] - 2026-12-23
+### Added
+- Desktop agent (`iris/agent.py`, `iris/hands.py`, `iris/plans.py`): "open chrome and search …", "play … on
+  youtube", "open notepad and write a poem about …", "type … and press enter", "click sign in", "volume up",
+  "minimize chrome", "switch to vs code", and similar, in English and Hinglish.
+- Hands: keyboard and mouse through SendInput (Unicode typing, Hindi included), any installed app (Start-menu
+  shortcuts and Store apps), Chrome search typed into the address bar, YouTube's first real video, clicking
+  buttons and links by their accessible name (UI Automation), polite window close, volume and media keys.
+- Planning: rules for common phrasings; anything else planned by the local model as JSON and validated
+  against a fixed set of step types. The planner sees only the owner's words.
+- Safety: guardian actions `agent.run`, `desk.step`, `desk.sensitive`. Steps that would send a message, buy,
+  pay, delete, submit, or type into terminals / system settings pause for "approve" (voice or chat, valid 3
+  minutes, exactly that step). Typing into password boxes is refused. Opening terminals needs approval. "stop"
+  and the emergency stop cancel a running task, even mid-typing. Every step is audited.
+- "approve" is now understood when spoken or typed (it was only a button before).
+- The chat shows each step while a task runs; voice says "On it." and then what was done.
+### Changed
+- Apps outside the old allow-list now open through the agent instead of being refused.
+- Tests set `IRIS_NO_HANDS=1`: no test can press keys, click or open apps on the real desktop.
+
 ## [1.4.2] - 2026-12-23
 ### Fixed
 - Typing "stop" in the chat (e.g. to stop a reading) turned on the emergency stop, so every later question was
